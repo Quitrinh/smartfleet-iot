@@ -336,7 +336,8 @@ CameraUploadResult postCameraImage(
     const String &deviceId,
     long tripId,
     const uint8_t *jpegData,
-    size_t jpegLength
+    size_t jpegLength,
+    bool isDrowsyAlert = false
 );
 
 

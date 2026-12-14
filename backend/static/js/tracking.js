@@ -282,6 +282,33 @@ function registerEvents() {
 
     }
 
+
+    /* Open live driver camera */
+
+    if (cameraButton) {
+
+        cameraButton.addEventListener(
+            "click",
+            () => {
+
+                if (!selectedVehicle || !selectedVehicle.device_id) {
+                    return;
+                }
+
+                const camUrl =
+                    `/camera/${encodeURIComponent(selectedVehicle.device_id)}`;
+
+                window.open(
+                    camUrl,
+                    "_blank",
+                    "noopener"
+                );
+
+            }
+        );
+
+    }
+
 }
 
 
@@ -1400,13 +1427,13 @@ function updateSelectedVehiclePanel(vehicle) {
 
 
     /*
-        Camera backend chưa làm.
+        Bật nút xem Camera tài xế khi xe có mã thiết bị (device_id).
     */
 
     if (cameraButton) {
 
         cameraButton.disabled =
-            true;
+            !vehicle.device_id;
 
     }
 

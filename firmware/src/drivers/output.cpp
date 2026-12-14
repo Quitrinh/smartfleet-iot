@@ -2,14 +2,8 @@
 #include <Adafruit_NeoPixel.h>
 
 #include "drivers/output.h"
+#include "core/app_state.h"
 #include "config/pins.h"
-
-
-// ============================================================
-// RGB LED CONFIG
-// ESP32-S3 onboard RGB LED
-// GPIO48
-// ============================================================
 
 static Adafruit_NeoPixel rgbLed(
     1,
@@ -17,90 +11,60 @@ static Adafruit_NeoPixel rgbLed(
     NEO_GRB + NEO_KHZ800
 );
 
-
-// ============================================================
-// OUTPUT STATE
-// ============================================================
-
 static bool outputReady = false;
 
+static void lockOutput()
+{
+    if (outputMutex)
+    {
+        xSemaphoreTake(outputMutex, pdMS_TO_TICKS(150));
+    }
+}
 
-// ============================================================
-// INITIALIZATION
-// ============================================================
+static void unlockOutput()
+{
+    if (outputMutex)
+    {
+        xSemaphoreGive(outputMutex);
+    }
+}
+
+static void setLedRaw(uint8_t r, uint8_t g, uint8_t b)
+{
+    rgbLed.setPixelColor(0, rgbLed.Color(r, g, b));
+    rgbLed.show();
+}
 
 bool initOutput()
 {
     Serial.println();
     Serial.println("[INIT] RGB LED / Buzzer...");
 
-
-    // ========================================================
-    // BUZZER - GPIO45
-    // ========================================================
-
-    pinMode(
-        BUZZER_PIN,
-        OUTPUT
-    );
-
-    digitalWrite(
-        BUZZER_PIN,
-        LOW
-    );
-
-
-    // ========================================================
-    // RGB LED - GPIO48
-    // ========================================================
+    pinMode(BUZZER_PIN, OUTPUT);
+    digitalWrite(BUZZER_PIN, LOW);
 
     rgbLed.begin();
-
     rgbLed.clear();
-
     rgbLed.show();
-
 
     outputReady = true;
 
+    Serial.print("[OK] RGB LED GPIO");
+    Serial.print(RGB_LED_PIN);
+    Serial.println(" ready.");
 
-    Serial.println(
-        "[OK] RGB LED GPIO48 ready."
-    );
-
-    Serial.println(
-        "[OK] Buzzer GPIO45 ready."
-    );
-
-
-    // ========================================================
-    // STARTUP TEST
-    //
-    // BLUE -> OFF -> BEEP
-    // ========================================================
+    Serial.print("[OK] Buzzer GPIO");
+    Serial.print(BUZZER_PIN);
+    Serial.println(" ready.");
 
     ledBlue();
-
     delay(200);
-
     ledOff();
-
-
     buzzerBeep(60);
 
-
-    Serial.println(
-        "[OK] Output initialization completed."
-    );
-
-
+    Serial.println("[OK] Output initialization completed.");
     return true;
 }
-
-
-// ============================================================
-// SET RGB COLOR
-// ============================================================
 
 void ledSetColor(
     uint8_t red,
@@ -112,150 +76,40 @@ void ledSetColor(
     {
         return;
     }
-
-
-    uint32_t color = rgbLed.Color(
-        red,
-        green,
-        blue
-    );
-
-
-    rgbLed.setPixelColor(
-        0,
-        color
-    );
-
-
-    rgbLed.show();
+    lockOutput();
+    setLedRaw(red, green, blue);
+    unlockOutput();
 }
-
-
-// ============================================================
-// LED ON
-//
-// Default color = GREEN
-// ============================================================
 
 void ledOn()
 {
-    if (!outputReady)
-    {
-        return;
-    }
-
-
     ledGreen();
 }
 
-
-// ============================================================
-// LED OFF
-// ============================================================
-
 void ledOff()
 {
-    if (!outputReady)
-    {
-        return;
-    }
-
-
-    rgbLed.setPixelColor(
-        0,
-        0
-    );
-
-
-    rgbLed.show();
+    ledSetColor(0, 0, 0);
 }
-
-
-// ============================================================
-// RED
-// ============================================================
 
 void ledRed()
 {
-    if (!outputReady)
-    {
-        return;
-    }
-
-
-    ledSetColor(
-        255,
-        0,
-        0
-    );
+    ledSetColor(255, 0, 0);
 }
-
-
-// ============================================================
-// GREEN
-// ============================================================
 
 void ledGreen()
 {
-    if (!outputReady)
-    {
-        return;
-    }
-
-
-    ledSetColor(
-        0,
-        255,
-        0
-    );
+    ledSetColor(0, 255, 0);
 }
-
-
-// ============================================================
-// BLUE
-// ============================================================
 
 void ledBlue()
 {
-    if (!outputReady)
-    {
-        return;
-    }
-
-
-    ledSetColor(
-        0,
-        0,
-        255
-    );
+    ledSetColor(0, 0, 255);
 }
-
-
-// ============================================================
-// YELLOW
-// ============================================================
 
 void ledYellow()
 {
-    if (!outputReady)
-    {
-        return;
-    }
-
-
-    ledSetColor(
-        255,
-        180,
-        0
-    );
+    ledSetColor(255, 180, 0);
 }
-
-
-// ============================================================
-// NORMAL LED BLINK
-//
-// GREEN
-// ============================================================
 
 void ledBlink(
     uint8_t times,
@@ -268,40 +122,20 @@ void ledBlink(
         return;
     }
 
-
-    for (
-        uint8_t i = 0;
-        i < times;
-        ++i
-    )
+    lockOutput();
+    for (uint8_t i = 0; i < times; ++i)
     {
-        ledGreen();
-
-
-        delay(onMs);
-
-
-        ledOff();
-
-
-        if (
-            i + 1 < times
-        )
+        setLedRaw(0, 255, 0);
+        vTaskDelay(pdMS_TO_TICKS(onMs));
+        setLedRaw(0, 0, 0);
+        if (i + 1 < times)
         {
-            delay(offMs);
+            vTaskDelay(pdMS_TO_TICKS(offMs));
         }
     }
-
-
-    ledOff();
+    setLedRaw(0, 0, 0);
+    unlockOutput();
 }
-
-
-// ============================================================
-// ERROR LED BLINK
-//
-// RED
-// ============================================================
 
 void ledBlinkError(
     uint8_t times,
@@ -314,40 +148,20 @@ void ledBlinkError(
         return;
     }
 
-
-    for (
-        uint8_t i = 0;
-        i < times;
-        ++i
-    )
+    lockOutput();
+    for (uint8_t i = 0; i < times; ++i)
     {
-        ledRed();
-
-
-        delay(onMs);
-
-
-        ledOff();
-
-
-        if (
-            i + 1 < times
-        )
+        setLedRaw(255, 0, 0);
+        vTaskDelay(pdMS_TO_TICKS(onMs));
+        setLedRaw(0, 0, 0);
+        if (i + 1 < times)
         {
-            delay(offMs);
+            vTaskDelay(pdMS_TO_TICKS(offMs));
         }
     }
-
-
-    ledOff();
+    setLedRaw(0, 0, 0);
+    unlockOutput();
 }
-
-
-// ============================================================
-// BUZZER ON
-//
-// GPIO45
-// ============================================================
 
 void buzzerOn()
 {
@@ -355,18 +169,8 @@ void buzzerOn()
     {
         return;
     }
-
-
-    digitalWrite(
-        BUZZER_PIN,
-        HIGH
-    );
+    digitalWrite(BUZZER_PIN, HIGH);
 }
-
-
-// ============================================================
-// BUZZER OFF
-// ============================================================
 
 void buzzerOff()
 {
@@ -374,80 +178,32 @@ void buzzerOff()
     {
         return;
     }
-
-
-    digitalWrite(
-        BUZZER_PIN,
-        LOW
-    );
+    digitalWrite(BUZZER_PIN, LOW);
 }
 
-
-// ============================================================
-// GENERIC BEEP
-// ============================================================
-
-void buzzerBeep(
-    uint16_t durationMs
-)
+void buzzerBeep(uint16_t durationMs)
 {
     if (!outputReady)
     {
         return;
     }
 
-
-    buzzerOn();
-
-
-    delay(durationMs);
-
-
-    buzzerOff();
+    lockOutput();
+    digitalWrite(BUZZER_PIN, HIGH);
+    vTaskDelay(pdMS_TO_TICKS(durationMs));
+    digitalWrite(BUZZER_PIN, LOW);
+    unlockOutput();
 }
-
-
-// ============================================================
-// RFID BEEP
-//
-// One short beep
-// ============================================================
 
 void buzzerRFID()
 {
-    if (!outputReady)
-    {
-        return;
-    }
-
-
     buzzerBeep(90);
 }
 
-
-// ============================================================
-// KEYPAD BEEP
-//
-// One very short beep
-// ============================================================
-
 void buzzerKey()
 {
-    if (!outputReady)
-    {
-        return;
-    }
-
-
     buzzerBeep(35);
 }
-
-
-// ============================================================
-// CANCEL
-//
-// Beep - Beep
-// ============================================================
 
 void buzzerCancel()
 {
@@ -456,23 +212,16 @@ void buzzerCancel()
         return;
     }
 
-
-    buzzerBeep(70);
-
-
-    delay(60);
-
-
-    buzzerBeep(70);
+    lockOutput();
+    digitalWrite(BUZZER_PIN, HIGH);
+    vTaskDelay(pdMS_TO_TICKS(70));
+    digitalWrite(BUZZER_PIN, LOW);
+    vTaskDelay(pdMS_TO_TICKS(60));
+    digitalWrite(BUZZER_PIN, HIGH);
+    vTaskDelay(pdMS_TO_TICKS(70));
+    digitalWrite(BUZZER_PIN, LOW);
+    unlockOutput();
 }
-
-
-// ============================================================
-// SUCCESS
-//
-// Short beep
-// Long beep
-// ============================================================
 
 void buzzerSuccess()
 {
@@ -481,22 +230,16 @@ void buzzerSuccess()
         return;
     }
 
-
-    buzzerBeep(80);
-
-
-    delay(70);
-
-
-    buzzerBeep(160);
+    lockOutput();
+    digitalWrite(BUZZER_PIN, HIGH);
+    vTaskDelay(pdMS_TO_TICKS(80));
+    digitalWrite(BUZZER_PIN, LOW);
+    vTaskDelay(pdMS_TO_TICKS(70));
+    digitalWrite(BUZZER_PIN, HIGH);
+    vTaskDelay(pdMS_TO_TICKS(160));
+    digitalWrite(BUZZER_PIN, LOW);
+    unlockOutput();
 }
-
-
-// ============================================================
-// ERROR
-//
-// Beep x3
-// ============================================================
 
 void buzzerError()
 {
@@ -505,38 +248,19 @@ void buzzerError()
         return;
     }
 
-
-    for (
-        uint8_t i = 0;
-        i < 3;
-        ++i
-    )
+    lockOutput();
+    for (uint8_t i = 0; i < 3; ++i)
     {
-        buzzerBeep(120);
-
-
-        if (
-            i < 2
-        )
+        digitalWrite(BUZZER_PIN, HIGH);
+        vTaskDelay(pdMS_TO_TICKS(120));
+        digitalWrite(BUZZER_PIN, LOW);
+        if (i < 2)
         {
-            delay(80);
+            vTaskDelay(pdMS_TO_TICKS(80));
         }
     }
+    unlockOutput();
 }
-
-
-// ============================================================
-// AUTH SUCCESS
-//
-// BUZZER:
-//      short + long
-//
-// RGB:
-//      GREEN x3
-//
-// END:
-//      RGB OFF
-// ============================================================
 
 void outputSuccess()
 {
@@ -544,39 +268,10 @@ void outputSuccess()
     {
         return;
     }
-
-
-    Serial.println(
-        "[OUTPUT] AUTH SUCCESS"
-    );
-
-
+    Serial.println("[OUTPUT] AUTH SUCCESS");
     buzzerSuccess();
-
-
-    ledBlink(
-        3,
-        120,
-        120
-    );
-
-
-    ledOff();
+    ledBlink(3, 120, 120);
 }
-
-
-// ============================================================
-// AUTH ERROR
-//
-// BUZZER:
-//      x3
-//
-// RGB:
-//      RED x3
-//
-// END:
-//      RGB OFF
-// ============================================================
 
 void outputError()
 {
@@ -584,22 +279,44 @@ void outputError()
     {
         return;
     }
-
-
-    Serial.println(
-        "[OUTPUT] AUTH ERROR"
-    );
-
-
+    Serial.println("[OUTPUT] AUTH ERROR");
     buzzerError();
+    ledBlinkError(3, 150, 150);
+}
 
+void outputDrowsyWarnPulse()
+{
+    if (!outputReady)
+    {
+        return;
+    }
 
-    ledBlinkError(
-        3,
-        150,
-        150
-    );
+    lockOutput();
+    setLedRaw(255, 180, 0);
+    digitalWrite(BUZZER_PIN, HIGH);
+    vTaskDelay(pdMS_TO_TICKS(110));
+    digitalWrite(BUZZER_PIN, LOW);
+    vTaskDelay(pdMS_TO_TICKS(90));
+    setLedRaw(0, 0, 0);
+    unlockOutput();
+}
 
+void outputDrowsyAlarmPulse()
+{
+    if (!outputReady)
+    {
+        return;
+    }
 
-    ledOff();
+    lockOutput();
+    for (uint8_t i = 0; i < 2; ++i)
+    {
+        setLedRaw(255, 0, 0);
+        digitalWrite(BUZZER_PIN, HIGH);
+        vTaskDelay(pdMS_TO_TICKS(180));
+        setLedRaw(0, 0, 0);
+        digitalWrite(BUZZER_PIN, LOW);
+        vTaskDelay(pdMS_TO_TICKS(80));
+    }
+    unlockOutput();
 }

@@ -14,6 +14,10 @@ bool isCameraReady();
 // Sau khi dùng xong phải gọi releaseCameraFrame().
 camera_fb_t *captureCameraFrame();
 
+// Chụp/trả frame ở chế độ im lặng (dùng cho luồng AI tốc độ cao trên Core 1, không spam Serial)
+camera_fb_t *captureCameraFrameQuiet();
+void releaseCameraFrameQuiet(camera_fb_t *frame);
+
 // Trả framebuffer về camera driver
 void releaseCameraFrame(camera_fb_t *frame);
 

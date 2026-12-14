@@ -4,6 +4,7 @@
 
 #include "drivers/camera.h"
 #include "config/pins.h"
+#include "config/settings.h"
 
 
 // ============================================================
@@ -250,7 +251,15 @@ bool initCamera()
     // identifier differently.
     //
     // Không ép cấu hình theo PID ở bước này.
-    // Giữ cấu hình mặc định trước để tránh ảnh bị xoay/sai màu.
+    // Chỉ lật ảnh khi người dùng bật CAMERA_VFLIP / CAMERA_HMIRROR trong settings.h.
+    if (CAMERA_VFLIP)
+    {
+        sensor->set_vflip(sensor, 1);
+    }
+    if (CAMERA_HMIRROR)
+    {
+        sensor->set_hmirror(sensor, 1);
+    }
 
 
     // ========================================================
@@ -521,4 +530,39 @@ void releaseCameraFrame(
     Serial.println(
         "[CAMERA] Frame released"
     );
+}
+
+
+// ============================================================
+// QUIET CAPTURE / RELEASE FOR HIGH-FPS CORE 1 AI PIPELINE
+// ============================================================
+
+camera_fb_t *captureCameraFrameQuiet()
+{
+    if (!cameraReady)
+    {
+        return nullptr;
+    }
+
+    camera_fb_t *frame = esp_camera_fb_get();
+    if (frame == nullptr)
+    {
+        return nullptr;
+    }
+
+    if (frame->format != PIXFORMAT_JPEG)
+    {
+        esp_camera_fb_return(frame);
+        return nullptr;
+    }
+
+    return frame;
+}
+
+void releaseCameraFrameQuiet(camera_fb_t *frame)
+{
+    if (frame != nullptr)
+    {
+        esp_camera_fb_return(frame);
+    }
 }

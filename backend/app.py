@@ -70,6 +70,27 @@ def admin_login_required(view_function):
 
     return wrapped_view
 
+
+def admin_api_required(view_function):
+
+    @wraps(view_function)
+    def wrapped_api(*args, **kwargs):
+
+        if (
+            not session.get("admin_user_id")
+            or session.get("admin_role") != "ADMIN"
+        ):
+            return jsonify({
+                "status": "error",
+                "authenticated": False,
+                "reason": "ADMIN_LOGIN_REQUIRED",
+                "message": "Admin authentication required"
+            }), 401
+
+        return view_function(*args, **kwargs)
+
+    return wrapped_api
+
 # ============================================================
 # ADMIN LOGIN API
 # ============================================================
@@ -285,6 +306,7 @@ def tracking_page():
 # ============================================================
 
 @app.get("/api/drivers")
+@admin_api_required
 def get_all_drivers():
 
     try:
@@ -419,6 +441,7 @@ def health_db():
 # ============================================================
 
 @app.get("/api/db/summary")
+@admin_api_required
 def database_summary():
     try:
         with get_db_connection() as conn:
@@ -862,6 +885,7 @@ def auth_vehicle():
 # ============================================================
 
 @app.get("/api/vehicles")
+@admin_api_required
 def get_all_vehicles():
 
     try:
@@ -956,6 +980,7 @@ def get_all_vehicles():
 # ============================================================
 
 @app.get("/api/tracking/active")
+@admin_api_required
 def get_active_fleet_tracking():
 
     try:
@@ -1091,6 +1116,7 @@ def get_active_fleet_tracking():
 # ============================================================
 
 @app.post("/api/trips/<int:trip_id>/complete")
+@admin_api_required
 def complete_trip(trip_id):
 
     try:
@@ -1625,6 +1651,7 @@ def start_trip():
 # ============================================================
 
 @app.get("/api/trips")
+@admin_api_required
 def get_all_trips():
 
     try:
@@ -1753,8 +1780,99 @@ def access():
 
     data = request.get_json(silent=True) or {}
 
+    device_id = str(data.get("device_id", "")).strip()
+    event_name = str(data.get("event", "DEVICE_EVENT")).strip().upper()[:64] or "DEVICE_EVENT"
+    user_code = str(data.get("user_id", "")).strip()
+    rfid_uid = str(data.get("rfid_uid", "")).strip().upper() or None
+
+    lat = data.get("latitude")
+    lng = data.get("longitude")
+    coord_note = ""
+    try:
+        if lat is not None and lng is not None:
+            lat_f = float(lat)
+            lng_f = float(lng)
+            if not (lat_f == 0.0 and lng_f == 0.0):
+                coord_note = f" @ ({lat_f:.6f}, {lng_f:.6f})"
+    except (TypeError, ValueError):
+        coord_note = ""
+
+    reason_text = f"{event_name}{coord_note}"[:120]
+    logged_to_db = False
+
+    if device_id:
+        try:
+            with get_db_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT id
+                        FROM vehicles
+                        WHERE device_id = %s
+                        LIMIT 1
+                        """,
+                        (device_id,)
+                    )
+                    veh = cur.fetchone()
+                    vehicle_id = veh["id"] if veh else None
+
+                    driver_id = None
+                    trip_id = None
+
+                    if vehicle_id is not None:
+                        cur.execute(
+                            """
+                            SELECT id, driver_id
+                            FROM trips
+                            WHERE vehicle_id = %s
+                              AND status = 'IN_PROGRESS'
+                            ORDER BY started_at DESC NULLS LAST, id DESC
+                            LIMIT 1
+                            """,
+                            (vehicle_id,)
+                        )
+                        active_trip = cur.fetchone()
+                        if active_trip:
+                            trip_id = active_trip["id"]
+                            driver_id = active_trip["driver_id"]
+
+                    if driver_id is None and user_code:
+                        cur.execute(
+                            """
+                            SELECT id
+                            FROM driver_profiles
+                            WHERE driver_code = %s
+                            LIMIT 1
+                            """,
+                            (user_code,)
+                        )
+                        drv = cur.fetchone()
+                        if drv:
+                            driver_id = drv["id"]
+
+                    granted_flag = event_name not in (
+                        "DROWSINESS_ALERT",
+                        "ACCESS_DENIED",
+                        "TAMPER_ALERT"
+                    )
+
+                    write_access_log(
+                        cur=cur,
+                        driver_id=driver_id,
+                        vehicle_id=vehicle_id,
+                        trip_id=trip_id,
+                        rfid_uid=rfid_uid,
+                        event=event_name,
+                        granted=granted_flag,
+                        reason=reason_text
+                    )
+                    logged_to_db = True
+        except Exception as e:
+            print("[POST ACCESS EVENT DB ERROR]", repr(e))
+
     return jsonify({
         "status": "ok",
+        "saved": logged_to_db,
         "message": "Access event received",
         "received": data,
         "timestamp": datetime.now(timezone.utc).isoformat()
@@ -1765,6 +1883,7 @@ def access():
 # ============================================================
 
 @app.get("/api/access-logs")
+@admin_api_required
 def get_access_logs():
     try:
         with get_db_connection() as conn:
@@ -1861,6 +1980,7 @@ def get_access_logs():
 # ============================================================
 
 @app.get("/api/dashboard/summary")
+@admin_api_required
 def get_dashboard_summary():
     try:
         with get_db_connection() as conn:
@@ -2508,6 +2628,7 @@ def save_gps_location():
 # ============================================================
 
 @app.get("/api/vehicles/<device_id>/location")
+@admin_api_required
 def get_vehicle_location(device_id):
 
     device_id = str(device_id).strip()
@@ -2660,6 +2781,7 @@ def get_vehicle_location(device_id):
 # ============================================================
 
 @app.get("/api/trips/<int:trip_id>/gps")
+@admin_api_required
 def get_trip_gps_history(trip_id):
 
     if trip_id <= 0:
@@ -2812,6 +2934,7 @@ def get_trip_gps_history(trip_id):
 CAMERA_DIR = os.path.join("/tmp", "smartfleet_camera")
 os.makedirs(CAMERA_DIR, exist_ok=True)
 _CAMERA_META = {}
+_CAMERA_ALERT_META = {}
 
 def _safe_camera_device_id(value):
     value = str(value or "").strip()
@@ -2825,6 +2948,7 @@ def _safe_camera_device_id(value):
 def camera_upload():
     device_id = _safe_camera_device_id(request.args.get("device_id"))
     trip_text = str(request.args.get("trip_id", "")).strip()
+    is_alert = str(request.args.get("alert", "0")).strip() in ("1", "true", "yes")
 
     if not device_id:
         return jsonify(status="error", uploaded=False, reason="INVALID_DEVICE_ID"), 400
@@ -2860,21 +2984,39 @@ def camera_upload():
     _CAMERA_META[device_id] = {
         "trip_id": trip_id,
         "captured_at": captured_at,
-        "size_bytes": len(jpeg)
+        "size_bytes": len(jpeg),
+        "is_alert": is_alert
     }
+
+    # Lưu riêng ảnh bằng chứng cảnh báo buồn ngủ để ảnh Live 10s sau không ghi đè mất
+    if is_alert:
+        alert_path = os.path.join(CAMERA_DIR, f"{device_id}_alert.jpg")
+        alert_tmp = alert_path + ".tmp"
+        with open(alert_tmp, "wb") as af:
+            af.write(jpeg)
+        os.replace(alert_tmp, alert_path)
+
+        _CAMERA_ALERT_META[device_id] = {
+            "trip_id": trip_id,
+            "captured_at": captured_at,
+            "size_bytes": len(jpeg)
+        }
 
     return jsonify(
         status="ok",
         uploaded=True,
         device_id=device_id,
         trip_id=trip_id,
+        is_alert=is_alert,
         size_bytes=len(jpeg),
         captured_at=captured_at,
         image_url=f"/api/camera/latest/{device_id}",
+        alert_image_url=f"/api/camera/alert/{device_id}" if is_alert else None,
         view_url=f"/camera/{device_id}"
     ), 200
 
 @app.get("/api/camera/latest/<device_id>")
+@admin_api_required
 def camera_latest(device_id):
     device_id = _safe_camera_device_id(device_id)
     if not device_id:
@@ -2896,7 +3038,31 @@ def camera_latest(device_id):
         }
     )
 
+@app.get("/api/camera/alert/<device_id>")
+@admin_api_required
+def camera_alert_latest(device_id):
+    device_id = _safe_camera_device_id(device_id)
+    if not device_id:
+        return jsonify(status="error", reason="INVALID_DEVICE_ID"), 400
+
+    alert_path = os.path.join(CAMERA_DIR, f"{device_id}_alert.jpg")
+    if not os.path.isfile(alert_path):
+        return jsonify(status="ok", found=False, reason="NO_ALERT_FRAME"), 404
+
+    with open(alert_path, "rb") as f:
+        jpeg = f.read()
+
+    return Response(
+        jpeg,
+        mimetype="image/jpeg",
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache"
+        }
+    )
+
 @app.get("/api/camera/status/<device_id>")
+@admin_api_required
 def camera_status(device_id):
     device_id = _safe_camera_device_id(device_id)
     if not device_id:
@@ -2905,14 +3071,39 @@ def camera_status(device_id):
     meta = _CAMERA_META.get(device_id)
     path = os.path.join(CAMERA_DIR, f"{device_id}.jpg")
 
+    alert_meta = _CAMERA_ALERT_META.get(device_id)
+    alert_path = os.path.join(CAMERA_DIR, f"{device_id}_alert.jpg")
+    has_alert = (alert_meta is not None) or os.path.isfile(alert_path)
+    if has_alert and alert_meta is None:
+        alert_meta = {
+            "trip_id": None,
+            "captured_at": datetime.fromtimestamp(
+                os.path.getmtime(alert_path),
+                tz=timezone.utc
+            ).isoformat(),
+            "size_bytes": os.path.getsize(alert_path)
+        }
+
     if meta is None and not os.path.isfile(path):
-        return jsonify(status="ok", found=False, device_id=device_id), 200
+        return jsonify(
+            status="ok",
+            found=False,
+            device_id=device_id,
+            alert_found=has_alert,
+            alert_captured_at=alert_meta["captured_at"] if alert_meta else None,
+            alert_trip_id=alert_meta["trip_id"] if alert_meta else None,
+            alert_image_url=f"/api/camera/alert/{device_id}" if has_alert else None
+        ), 200
 
     if meta is None:
         meta = {
             "trip_id": None,
-            "captured_at": None,
-            "size_bytes": os.path.getsize(path)
+            "captured_at": datetime.fromtimestamp(
+                os.path.getmtime(path),
+                tz=timezone.utc
+            ).isoformat(),
+            "size_bytes": os.path.getsize(path),
+            "is_alert": False
         }
 
     return jsonify(
@@ -2920,11 +3111,16 @@ def camera_status(device_id):
         found=True,
         device_id=device_id,
         **meta,
+        alert_found=has_alert,
+        alert_captured_at=alert_meta["captured_at"] if alert_meta else None,
+        alert_trip_id=alert_meta["trip_id"] if alert_meta else None,
+        alert_image_url=f"/api/camera/alert/{device_id}" if has_alert else None,
         image_url=f"/api/camera/latest/{device_id}",
         view_url=f"/camera/{device_id}"
     ), 200
 
 @app.get("/camera/<device_id>")
+@admin_login_required
 def camera_page(device_id):
     device_id = _safe_camera_device_id(device_id)
     if not device_id:
@@ -3003,6 +3199,10 @@ h1{{margin:6px 0 5px;font-size:30px;letter-spacing:-.8px}} .subtitle{{margin:0;c
         <div class="row"><span class="label">Cloud</span><span class="value">Azure</span></div>
       </div>
       <div class="card status-box"><div class="status-icon">●</div><div class="status-copy"><strong id="connectionTitle">Camera standby</strong><p id="connectionText">Waiting for the first JPEG frame from the vehicle.</p></div></div>
+      <div id="alertCard" class="card" style="display:none;border-color:#fecaca">
+        <div class="card-head" style="background:#fef2f2;border-color:#fecaca"><div class="card-title" style="color:#b91c1c">Drowsiness Alert Snapshot</div><span id="alertAge" style="font-size:12px;font-weight:700;color:#dc2626">--</span></div>
+        <div style="background:#0b0f14;padding:8px"><img id="alertImg" alt="Latest drowsiness alert snapshot" style="width:100%;height:auto;border-radius:8px;display:block"></div>
+      </div>
     </aside>
   </section>
   <div class="tech"><b>Data path:</b> OV3660 → ESP32-S3 → A7680C → 4G → Azure → SmartFleet Web. This page shows the latest JPEG frame and refreshes automatically.</div>
@@ -3012,7 +3212,8 @@ const DEVICE={device_id!r};
 const cam=document.getElementById('cam'), empty=document.getElementById('empty');
 const topDot=document.getElementById('topDot'), badgeDot=document.getElementById('badgeDot');
 const badge=document.getElementById('liveBadge'), badgeText=document.getElementById('badgeText');
-let lastCaptured=null;
+const alertCard=document.getElementById('alertCard'), alertImg=document.getElementById('alertImg'), alertAge=document.getElementById('alertAge');
+let lastCaptured=null, lastAlertCaptured=null;
 function ageText(iso){{
  if(!iso) return 'available';
  const ms=Date.now()-new Date(iso).getTime();
@@ -3043,6 +3244,11 @@ async function refresh(){{
      if(d.captured_at!==lastCaptured){{lastCaptured=d.captured_at;cam.src='/api/camera/latest/'+encodeURIComponent(DEVICE)+'?t='+t;}}
      cam.style.display='block'; empty.style.display='none';
    }}else{{setLive(false);cam.style.display='none';empty.style.display='block';}}
+   if(d.alert_found){{
+     alertCard.style.display='block';
+     alertAge.textContent=ageText(d.alert_captured_at);
+     if(d.alert_captured_at!==lastAlertCaptured){{lastAlertCaptured=d.alert_captured_at;alertImg.src='/api/camera/alert/'+encodeURIComponent(DEVICE)+'?t='+t;}}
+   }}
  }}catch(e){{setLive(false);document.getElementById('mStatus').textContent='Unavailable';}}
 }}
 cam.onerror=()=>{{cam.style.display='none';empty.style.display='block';}};

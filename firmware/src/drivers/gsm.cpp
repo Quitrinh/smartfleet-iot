@@ -454,8 +454,14 @@ bool connect4G()
 // PREPARE HTTP SESSION
 // ============================================================
 
+static bool cameraHttpSessionReady = false;
+
 static bool prepareHTTPSession()
 {
+    // Mọi lệnh gọi prepareHTTPSession() đều đóng HTTP context cũ,
+    // nên cần reset cờ reuse của camera để không dùng lại session đã đóng.
+    cameraHttpSessionReady = false;
+
     Serial.println();
     Serial.println("================================");
     Serial.println(" PREPARE HTTP SESSION");
@@ -967,8 +973,9 @@ data_sent:
     gsmSerial.println(
         "AT+HTTPACTION=1");
 
+    // Giảm từ 120s xuống 25s để khi sóng 4G kẹt không giữ modem quá lâu
     result =
-        waitHTTPAction(120000);
+        waitHTTPAction(25000);
 
     Serial.println();
     Serial.println();
@@ -1617,56 +1624,75 @@ TripStartResult postStartTrip(
             http.body,
             "reason");
 
-    result.tripId =
-        jsonLong(
-            http.body,
-            "trip_id",
-            tripId);
+    // Backend /api/trips/start trả về các object lồng nhau:
+    // {"trip": {...}, "driver": {...}, "vehicle": {...}}
+    const String tripObj =
+        jsonObject(http.body, "trip");
+    const String driverObj =
+        jsonObject(http.body, "driver");
+    const String vehicleObj =
+        jsonObject(http.body, "vehicle");
 
-    result.tripCode =
-        jsonString(
-            http.body,
-            "trip_code");
+    if (tripObj.length() > 0)
+    {
+        result.tripId =
+            jsonLong(tripObj, "id", tripId);
+        result.tripCode =
+            jsonString(tripObj, "trip_code");
+        result.tripStatus =
+            jsonString(tripObj, "status");
+        result.originName =
+            jsonString(tripObj, "origin_name");
+        result.destinationName =
+            jsonString(tripObj, "destination_name");
+        result.startedAt =
+            jsonString(tripObj, "started_at");
+    }
+    else
+    {
+        result.tripId =
+            jsonLong(http.body, "trip_id", tripId);
+        result.tripCode =
+            jsonString(http.body, "trip_code");
+        result.tripStatus =
+            jsonString(http.body, "trip_status");
+        result.originName =
+            jsonString(http.body, "origin_name");
+        result.destinationName =
+            jsonString(http.body, "destination_name");
+        result.startedAt =
+            jsonString(http.body, "started_at");
+    }
 
-    result.tripStatus =
-        jsonString(
-            http.body,
-            "trip_status");
+    if (driverObj.length() > 0)
+    {
+        result.driverCode =
+            jsonString(driverObj, "driver_code");
+        result.fullName =
+            jsonString(driverObj, "full_name");
+    }
+    else
+    {
+        result.driverCode =
+            jsonString(http.body, "driver_code");
+        result.fullName =
+            jsonString(http.body, "full_name");
+    }
 
-    result.originName =
-        jsonString(
-            http.body,
-            "origin_name");
-
-    result.destinationName =
-        jsonString(
-            http.body,
-            "destination_name");
-
-    result.startedAt =
-        jsonString(
-            http.body,
-            "started_at");
-
-    result.driverCode =
-        jsonString(
-            http.body,
-            "driver_code");
-
-    result.fullName =
-        jsonString(
-            http.body,
-            "full_name");
-
-    result.vehicleCode =
-        jsonString(
-            http.body,
-            "vehicle_code");
-
-    result.vehicleStatus =
-        jsonString(
-            http.body,
-            "vehicle_status");
+    if (vehicleObj.length() > 0)
+    {
+        result.vehicleCode =
+            jsonString(vehicleObj, "vehicle_code");
+        result.vehicleStatus =
+            jsonString(vehicleObj, "status");
+    }
+    else
+    {
+        result.vehicleCode =
+            jsonString(http.body, "vehicle_code");
+        result.vehicleStatus =
+            jsonString(http.body, "vehicle_status");
+    }
 
     if (result.reason.length() == 0)
         result.reason = "OK";
@@ -2144,8 +2170,6 @@ bool sendGPSToAllPhones()
 // automatically rebuilds the session once.
 // ============================================================
 
-static bool cameraHttpSessionReady = false;
-
 static void closeCameraHttpSession()
 {
     sendATCommand(
@@ -2176,7 +2200,8 @@ static bool openCameraHttpSession()
 
 static bool configureCameraRequest(
     const String &deviceId,
-    long tripId)
+    long tripId,
+    bool isDrowsyAlert)
 {
     String url =
         String(CAMERA_URL) +
@@ -2184,6 +2209,11 @@ static bool configureCameraRequest(
         deviceId +
         "&trip_id=" +
         String(tripId);
+
+    if (isDrowsyAlert)
+    {
+        url += "&alert=1";
+    }
 
     String urlCommand =
         "AT+HTTPPARA=\"URL\",\"" +
@@ -2213,7 +2243,8 @@ CameraUploadResult postCameraImage(
     const String &deviceId,
     long tripId,
     const uint8_t *jpegData,
-    size_t jpegLength)
+    size_t jpegLength,
+    bool isDrowsyAlert)
 {
     CameraUploadResult result;
 
@@ -2255,7 +2286,7 @@ CameraUploadResult postCameraImage(
         return result;
     }
 
-    if (!configureCameraRequest(deviceId, tripId))
+    if (!configureCameraRequest(deviceId, tripId, isDrowsyAlert))
     {
         Serial.println(
             "[CAMERA FAST] Session stale -> reconnect once.");
@@ -2264,7 +2295,7 @@ CameraUploadResult postCameraImage(
 
         if (
             !openCameraHttpSession() ||
-            !configureCameraRequest(deviceId, tripId))
+            !configureCameraRequest(deviceId, tripId, isDrowsyAlert))
         {
             result.reason = "HTTP_CONFIG_FAILED";
             closeCameraHttpSession();

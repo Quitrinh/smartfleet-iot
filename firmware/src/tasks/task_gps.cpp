@@ -1,238 +1,214 @@
 // ============================================================
-// task_gps.cpp
+// task_gps.cpp (CORE 0)
 //
-// EVENT DRIVEN GPS VERSION
-//
-// GPS chỉ lấy vị trí khi:
-// 1. Có BIT_NEED_GPS
-// hoặc
-// 2. BIT_TRACKING_MODE đang bật và đủ thời gian tracking
+// Nhiệm vụ:
+// 1. Đọc liên tục luồng NMEA từ NEO-7M không gây nghẽn (20 Hz).
+// 2. Lọc điểm theo HDOP & số vệ tinh.
+// 3. Ghi điểm hành trình thông minh theo 3 luật:
+//    - Đủ chu kỳ thời gian (15 giây), HOẶC
+//    - Di chuyển >= 50 mét, HOẶC
+//    - Đổi hướng >= 25 độ khi đang chạy (>= 5 km/h).
+// 4. Đẩy vào hàng đợi bền trên LittleFS để không mất lộ trình khi mất 4G.
+// 5. Tính thời gian lái xe liên tục và cảnh báo khi lái quá 4 giờ.
 // ============================================================
 
 #include <Arduino.h>
+#include <esp_task_wdt.h>
 
 #include "tasks/task_gps.h"
-
 #include "drivers/gps.h"
-
-#include "core/globals.h"
+#include "storage/gps_store.h"
+#include "core/app_state.h"
 #include "core/system_bits.h"
-
 #include "config/settings.h"
-
-
-// ============================================================
-// GPS TASK
-// ============================================================
 
 void taskGPS(void *pv)
 {
-    Serial.println();
-    Serial.println("[TASK GPS] STARTED");
+    Serial.print("[TASK GPS] Started on Core ");
+    Serial.println(xPortGetCoreID());
 
+    esp_task_wdt_add(NULL);
 
-    // ========================================================
-    // INITIALIZE GPS
-    // ========================================================
+    uint32_t lastSecondTickMs = millis();
+    uint32_t lastRecordSavedMs = 0;
 
-    if (!initGPS())
-    {
-        Serial.println(
-            "[TASK GPS] GPS INIT FAILED"
-        );
+    uint32_t continuousDriveSec = 0;
+    uint32_t parkedSec = 0;
 
-        vTaskDelete(NULL);
-        return;
-    }
-
-
-    // Thời điểm GPS lấy vị trí thành công gần nhất
-    unsigned long lastSendGPS = 0;
-
-
-    // ========================================================
-    // TASK LOOP
-    // ========================================================
+    bool hasPrevRecorded = false;
+    long prevTripId = 0;
+    double prevLat = 0.0;
+    double prevLng = 0.0;
+    double prevCourse = 0.0;
 
     while (1)
     {
-        // ====================================================
-        // READ SYSTEM EVENTS
-        // ====================================================
+        esp_task_wdt_reset();
 
-        EventBits_t bits =
-            xEventGroupGetBits(
-                systemEvents
-            );
+        // 1. Nuôi parser TinyGPS++ liên tục
+        pollGPSUart();
 
+        const uint32_t now = millis();
+        const bool readyFix = isGPSReadyForUpload();
+        const double lat = getGPSLatitude();
+        const double lng = getGPSLongitude();
+        const double speedKmh = getGPSSpeedKmh();
+        const double hdop = getGPSHdop();
+        const double courseDeg = getGPSCourseDeg();
+        const uint32_t sats = getGPSSatellites();
 
-        // ====================================================
-        // MANUAL GPS REQUEST
-        // ====================================================
-
-        bool manualRequest =
-            (bits & BIT_NEED_GPS) != 0;
-
-
-        // ====================================================
-        // TRACKING GPS REQUEST
-        // ====================================================
-
-        bool trackingRequest =
-            ((bits & BIT_TRACKING_MODE) != 0) &&
-            (
-                millis() - lastSendGPS >=
-                GPS_TRACKING_INTERVAL_MS
-            );
-
-
-        // ====================================================
-        // CHECK IF GPS IS REQUIRED
-        // ====================================================
-
-        bool needGPS =
-            manualRequest ||
-            trackingRequest;
-
-
-        // ====================================================
-        // GPS NOT REQUIRED
-        // ====================================================
-
-        if (!needGPS)
+        // Cập nhật bit trạng thái GPS
+        if (systemEvents)
         {
-            vTaskDelay(
-                pdMS_TO_TICKS(500)
-            );
-
-            continue;
+            if (readyFix)
+            {
+                xEventGroupSetBits(systemEvents, BIT_GPS_READY);
+            }
+            else
+            {
+                xEventGroupClearBits(systemEvents, BIT_GPS_READY);
+            }
         }
 
+        SharedAppState snap = getAppStateSnapshot();
 
-        // ====================================================
-        // CLEAR OLD REQUEST / OLD READY FLAG
-        // ====================================================
-
-        xEventGroupClearBits(
-            systemEvents,
-            BIT_NEED_GPS |
-            BIT_GPS_READY
-        );
-
-
-        Serial.println();
-        Serial.println(
-            "[GPS TASK] GET LOCATION"
-        );
-
-
-        // ====================================================
-        // READ GPS
-        // ====================================================
-
-        bool ok =
-            readGPS(
-                GPS_FIX_TIMEOUT_MS
-            );
-
-
-        // ====================================================
-        // GPS SUCCESS
-        // ====================================================
-
-        if (ok)
+        // Reset mốc chuyến khi đổi chuyến mới
+        if (!snap.tripActive || snap.tripId != prevTripId)
         {
-            lastSendGPS =
-                millis();
-
-
-            Serial.println(
-                "[GPS TASK] LOCATION READY"
-            );
-
-
-            // GPS data đã sẵn sàng
-            xEventGroupSetBits(
-                systemEvents,
-                BIT_GPS_READY
-            );
-
-
-            // =================================================
-            // SAU NÀY KHI A7680C HOẠT ĐỘNG:
-            //
-            // xEventGroupSetBits(
-            //     systemEvents,
-            //     BIT_GPS_READY |
-            //     BIT_NEED_SIM
-            // );
-            //
-            // Hiện tại CHƯA bật BIT_NEED_SIM.
-            // =================================================
+            hasPrevRecorded = false;
+            prevTripId = snap.tripId;
+            if (!snap.tripActive)
+            {
+                continuousDriveSec = 0;
+                parkedSec = 0;
+            }
         }
 
-
-        // ====================================================
-        // GPS FAILED
-        // ====================================================
-
-        else
+        // 2. Cập nhật thời gian lái liên tục mỗi 1 giây
+        if ((uint32_t)(now - lastSecondTickMs) >= 1000)
         {
-            gpsValid = false;
+            lastSecondTickMs = now;
 
+            if (snap.tripActive)
+            {
+                if (readyFix && speedKmh >= GPS_MOVING_SPEED_KMH)
+                {
+                    continuousDriveSec++;
+                    parkedSec = 0;
+                }
+                else
+                {
+                    parkedSec++;
+                    if (parkedSec >= REST_RESET_DRIVE_SEC)
+                    {
+                        continuousDriveSec = 0;
+                    }
+                }
+            }
 
-            Serial.println(
-                "[GPS TASK] LOCATION FAILED"
+            bool overtime = (continuousDriveSec >= MAX_CONTINUOUS_DRIVE_SEC);
+            updateSharedGpsState(
+                readyFix,
+                lat,
+                lng,
+                speedKmh,
+                hdop,
+                sats,
+                continuousDriveSec,
+                overtime
             );
         }
 
+        // 3. Kiểm tra luật ghi điểm lộ trình khi chuyến đang chạy
+        if (snap.tripActive && snap.tripId > 0 && readyFix)
+        {
+            bool triggerByTime =
+                (lastRecordSavedMs == 0) ||
+                ((uint32_t)(now - lastRecordSavedMs) >= GPS_TRACKING_INTERVAL_MS);
 
-        // ====================================================
-        // GIVE CPU TO OTHER TASKS
-        // ====================================================
+            bool triggerByDist = false;
+            bool triggerByTurn = false;
 
-        vTaskDelay(
-            pdMS_TO_TICKS(500)
-        );
+            if (hasPrevRecorded)
+            {
+                double distM = gpsDistanceMeters(prevLat, prevLng, lat, lng);
+                if (distM >= GPS_DISTANCE_THRESHOLD_M)
+                {
+                    triggerByDist = true;
+                }
+
+                // Bắt góc cua khi xe đang chạy thực tế (tối thiểu cách điểm trước 3s)
+                if (
+                    speedKmh >= GPS_MIN_SPEED_FOR_HEADING_KMH &&
+                    (uint32_t)(now - lastRecordSavedMs) >= 3000 &&
+                    gpsCourseDeltaDeg(prevCourse, courseDeg) >= GPS_HEADING_DELTA_DEG
+                )
+                {
+                    triggerByTurn = true;
+                }
+            }
+
+            if (triggerByTime || triggerByDist || triggerByTurn)
+            {
+                GpsPointRecord rec = {};
+                rec.tripId = snap.tripId;
+                rec.latitude = lat;
+                rec.longitude = lng;
+                rec.speedKmh = speedKmh;
+                rec.hdop = hdop;
+                rec.courseDeg = courseDeg;
+                rec.satellites = sats;
+                rec.uptimeSec = now / 1000UL;
+
+                if (enqueueOfflineGps(rec))
+                {
+                    lastRecordSavedMs = now;
+                    hasPrevRecorded = true;
+                    prevLat = lat;
+                    prevLng = lng;
+                    prevCourse = courseDeg;
+
+                    Serial.printf(
+                        "[GPS QUEUE] Buffered trip=%ld lat=%.6f lng=%.6f spd=%.1f hdop=%.1f (%s) pending=%lu\n",
+                        rec.tripId,
+                        rec.latitude,
+                        rec.longitude,
+                        rec.speedKmh,
+                        rec.hdop,
+                        triggerByDist ? "DIST>=50m" : (triggerByTurn ? "TURN>=25deg" : "TIME"),
+                        (unsigned long)getPendingOfflineGpsCount()
+                    );
+
+                    if (systemEvents)
+                    {
+                        xEventGroupSetBits(systemEvents, BIT_NEED_SIM);
+                    }
+                }
+            }
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(50));
     }
 }
 
-
-// ============================================================
-// CREATE GPS TASK
-// ============================================================
-
 bool createTaskGPS()
 {
-    BaseType_t result =
-        xTaskCreate(
-            taskGPS,       // Function
-            "taskGPS",     // Task name
-            4096,          // Stack size
-            NULL,          // Parameter
-            2,             // Priority
-            NULL           // Task handle
-        );
-
-
-    // ========================================================
-    // CHECK TASK CREATION
-    // ========================================================
+    BaseType_t result = xTaskCreatePinnedToCore(
+        taskGPS,
+        "taskGPS",
+        6144,
+        NULL,
+        2,
+        NULL,
+        0   // Pin cứng vào Core 0
+    );
 
     if (result != pdPASS)
     {
-        Serial.println(
-            "[ERROR] Cannot create GPS task"
-        );
-
+        Serial.println("[ERROR] Cannot create taskGPS on Core 0");
         return false;
     }
 
-
-    Serial.println(
-        "[OK] GPS task created"
-    );
-
-
+    Serial.println("[OK] taskGPS pinned to Core 0");
     return true;
 }
