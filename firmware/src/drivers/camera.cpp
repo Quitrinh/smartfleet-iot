@@ -250,7 +250,15 @@ bool initCamera()
     // while existing project logs may expose the sensor
     // identifier differently.
     //
-    // Không ép cấu hình theo PID ở bước này.
+    // Bật tự động bù sáng (AEC2 + AGC Gain) để quay trong cabin buổi tối rõ mặt tài xế
+    sensor->set_gain_ctrl(sensor, 1);
+    sensor->set_exposure_ctrl(sensor, 1);
+    sensor->set_aec2(sensor, 1);
+    sensor->set_ae_level(sensor, 1);
+    sensor->set_gainceiling(sensor, GAINCEILING_32X);
+    sensor->set_whitebal(sensor, 1);
+    sensor->set_awb_gain(sensor, 1);
+
     // Chỉ lật ảnh khi người dùng bật CAMERA_VFLIP / CAMERA_HMIRROR trong settings.h.
     if (CAMERA_VFLIP)
     {

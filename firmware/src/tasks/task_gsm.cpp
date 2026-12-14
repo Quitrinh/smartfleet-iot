@@ -524,7 +524,7 @@ void taskGSM(void *pv)
             }
         }
 
-        // Chờ sự kiện mới hoặc lặp kiểm tra sau 200 ms
+        // Chờ sự kiện mới cực ngắn (25 ms) để đẩy luồng Camera mượt liên tục
         if (systemEvents)
         {
             xEventGroupWaitBits(
@@ -532,12 +532,12 @@ void taskGSM(void *pv)
                 BIT_NEED_SIM | BIT_DROWSY_UPLOAD_REQ | BIT_LIVE_CAM_UPLOAD_REQ,
                 pdTRUE,
                 pdFALSE,
-                pdMS_TO_TICKS(200)
+                pdMS_TO_TICKS(25)
             );
         }
         else
         {
-            vTaskDelay(pdMS_TO_TICKS(200));
+            vTaskDelay(pdMS_TO_TICKS(25));
         }
     }
 }

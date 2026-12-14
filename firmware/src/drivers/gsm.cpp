@@ -159,7 +159,7 @@ bool sendATCommand(
             }
         }
 
-        delay(10);
+        delay(2);
     }
 
     // expected rỗng nghĩa là command được dùng best-effort.
@@ -207,8 +207,13 @@ static bool ensureModemResponsive()
 // INIT GSM
 // ============================================================
 
+static bool cameraHttpSessionReady = false;
+static bool tlsContextConfigured = false;
+
 bool initGSM()
 {
+    cameraHttpSessionReady = false;
+    tlsContextConfigured = false;
     Serial.println();
     Serial.println("================================");
     Serial.println(" GSM INITIALIZATION");
@@ -342,6 +347,7 @@ bool testGSM()
 
 bool connect4G()
 {
+    cameraHttpSessionReady = false;
     Serial.println();
     Serial.println("================================");
     Serial.println(" CONNECT 4G DATA");
@@ -451,21 +457,22 @@ bool connect4G()
 }
 
 // ============================================================
-// PREPARE HTTP SESSION
+// SHARED PERSISTENT HTTPS KEEP-ALIVE SESSION (GPS + AUTH + CAMERA)
 // ============================================================
 
-static bool cameraHttpSessionReady = false;
+static void closeCameraHttpSession()
+{
+    sendATCommand(
+        "AT+HTTPTERM",
+        "",
+        1500);
+
+    cameraHttpSessionReady = false;
+}
 
 static bool prepareHTTPSession()
 {
-    // Mọi lệnh gọi prepareHTTPSession() đều đóng HTTP context cũ,
-    // nên cần reset cờ reuse của camera để không dùng lại session đã đóng.
     cameraHttpSessionReady = false;
-
-    Serial.println();
-    Serial.println("================================");
-    Serial.println(" PREPARE HTTP SESSION");
-    Serial.println("================================");
 
     if (!ensureModemResponsive())
     {
@@ -473,36 +480,31 @@ static bool prepareHTTPSession()
         return false;
     }
 
-    // Terminate previous session.
+    // Đóng session cũ nếu còn treo
     sendATCommand(
         "AT+HTTPTERM",
         "",
-        2000);
+        1200);
 
-    delay(300);
+    delay(80);
 
     for (int attempt = 1; attempt <= 3; attempt++)
     {
-        Serial.print("[HTTP] HTTPINIT attempt ");
-        Serial.print(attempt);
-        Serial.println("/3");
-
         if (
             sendATCommand(
                 "AT+HTTPINIT",
                 "OK",
-                5000))
+                3500))
         {
-            Serial.println("[HTTP] SESSION READY");
             return true;
         }
 
         sendATCommand(
             "AT+HTTPTERM",
             "",
-            2000);
+            1200);
 
-        delay(500);
+        delay(200);
     }
 
     Serial.println("[HTTP ERROR] HTTPINIT FAILED");
@@ -511,77 +513,78 @@ static bool prepareHTTPSession()
 }
 
 // ============================================================
-// CONFIGURE TLS
+// CONFIGURE TLS (ONE-TIME SSL CONTEXT + ATTACH TO HTTP)
 // ============================================================
 
 static bool configureAzureHTTPS()
 {
-    Serial.println();
-    Serial.println("================================");
-    Serial.println(" CONFIGURE A7680C TLS");
-    Serial.println("================================");
-
-    // Context 0.
-    //
-    // sslversion = 4:
-    // allow modem supported TLS selection.
-    //
-    // authmode = 0:
-    // diagnostic mode without CA verification.
-    //
-    // Sau khi HTTPS hoạt động ổn định có thể cấu hình CA
-    // verification riêng.
-
-    if (
-        !sendATCommand(
-            "AT+CSSLCFG=\"sslversion\",0,4",
-            "OK",
-            5000))
+    // Chỉ cần nạp cấu hình SSL context 0 một lần cho A7680C,
+    // tiết kiệm 4 lệnh AT mỗi khi mở lại HTTP session.
+    if (!tlsContextConfigured)
     {
-        Serial.println("[TLS ERROR] SSL VERSION");
-        return false;
+        if (
+            !sendATCommand(
+                "AT+CSSLCFG=\"sslversion\",0,4",
+                "OK",
+                3000))
+        {
+            Serial.println("[TLS ERROR] SSL VERSION");
+            return false;
+        }
+
+        if (
+            !sendATCommand(
+                "AT+CSSLCFG=\"authmode\",0,0",
+                "OK",
+                3000))
+        {
+            Serial.println("[TLS ERROR] AUTH MODE");
+            return false;
+        }
+
+        if (
+            !sendATCommand(
+                "AT+CSSLCFG=\"enableSNI\",0,1",
+                "OK",
+                3000))
+        {
+            Serial.println("[TLS ERROR] SNI");
+            return false;
+        }
+
+        tlsContextConfigured = true;
     }
 
-    if (
-        !sendATCommand(
-            "AT+CSSLCFG=\"authmode\",0,0",
-            "OK",
-            5000))
-    {
-        Serial.println("[TLS ERROR] AUTH MODE");
-        return false;
-    }
-
-    if (
-        !sendATCommand(
-            "AT+CSSLCFG=\"enableSNI\",0,1",
-            "OK",
-            5000))
-    {
-        Serial.println("[TLS ERROR] SNI");
-        return false;
-    }
-
-    // Print actual configuration.
-    sendATCommand(
-        "AT+CSSLCFG?",
-        "OK",
-        5000);
-
-    // Attach SSL context 0 to HTTP.
+    // Gắn SSL context 0 vào phiên HTTP hiện tại
     if (
         !sendATCommand(
             "AT+HTTPPARA=\"SSLCFG\",0",
             "OK",
-            5000))
+            3000))
     {
         Serial.println("[HTTPS ERROR] SSLCFG");
+        tlsContextConfigured = false;
         return false;
     }
 
-    Serial.println("[HTTPS] SSL context 0 selected.");
-    Serial.println("================================");
+    return true;
+}
 
+static bool openCameraHttpSession()
+{
+    if (cameraHttpSessionReady)
+        return true;
+
+    if (!prepareHTTPSession())
+        return false;
+
+    if (!configureAzureHTTPS())
+    {
+        closeCameraHttpSession();
+        return false;
+    }
+
+    cameraHttpSessionReady = true;
     return true;
 }
 
@@ -729,7 +732,7 @@ static HTTPResult waitHTTPAction(
             }
         }
 
-        delay(10);
+        delay(2);
     }
 
     result.error = "HTTPACTION_TIMEOUT";
@@ -796,14 +799,14 @@ static String readHTTPBody(
             }
         }
 
-        delay(10);
+        delay(2);
     }
 
     return response;
 }
 
 // ============================================================
-// HTTP POST JSON
+// HTTP POST JSON (REUSES SHARED HTTPS KEEP-ALIVE SESSION)
 // ============================================================
 
 static HTTPResult httpPostJSON(
@@ -820,26 +823,14 @@ static HTTPResult httpPostJSON(
     result.body = "";
     result.error = "";
 
-    if (!prepareHTTPSession())
+    if (!openCameraHttpSession())
     {
         result.error = "HTTP_SESSION_FAILED";
         return result;
     }
 
-    if (!configureAzureHTTPS())
-    {
-        result.error = "TLS_CONFIG_FAILED";
-
-        sendATCommand(
-            "AT+HTTPTERM",
-            "",
-            2000);
-
-        return result;
-    }
-
     // --------------------------------------------------------
-    // URL
+    // URL + CONTENT TYPE (RECONNECT ONCE IF SESSION STALE)
     // --------------------------------------------------------
 
     String urlCommand =
@@ -848,39 +839,20 @@ static HTTPResult httpPostJSON(
         "\"";
 
     if (
-        !sendATCommand(
-            urlCommand.c_str(),
-            "OK",
-            5000))
+        !sendATCommand(urlCommand.c_str(), "OK", 2500) ||
+        !sendATCommand("AT+HTTPPARA=\"CONTENT\",\"application/json\"", "OK", 2500))
     {
-        result.error = "HTTP_URL_FAILED";
+        closeCameraHttpSession();
 
-        sendATCommand(
-            "AT+HTTPTERM",
-            "",
-            2000);
-
-        return result;
-    }
-
-    // --------------------------------------------------------
-    // CONTENT TYPE
-    // --------------------------------------------------------
-
-    if (
-        !sendATCommand(
-            "AT+HTTPPARA=\"CONTENT\",\"application/json\"",
-            "OK",
-            5000))
-    {
-        result.error = "HTTP_CONTENT_FAILED";
-
-        sendATCommand(
-            "AT+HTTPTERM",
-            "",
-            2000);
-
-        return result;
+        if (
+            !openCameraHttpSession() ||
+            !sendATCommand(urlCommand.c_str(), "OK", 3000) ||
+            !sendATCommand("AT+HTTPPARA=\"CONTENT\",\"application/json\"", "OK", 3000))
+        {
+            result.error = "HTTP_URL_OR_CONTENT_FAILED";
+            closeCameraHttpSession();
+            return result;
+        }
     }
 
     // --------------------------------------------------------
@@ -896,67 +868,45 @@ static HTTPResult httpPostJSON(
         !sendATCommand(
             dataCommand.c_str(),
             "DOWNLOAD",
-            5000))
+            3000))
     {
         result.error = "HTTPDATA_FAILED";
-
-        sendATCommand(
-            "AT+HTTPTERM",
-            "",
-            2000);
-
+        closeCameraHttpSession();
         return result;
     }
-
-    Serial.println();
-    Serial.println("[HTTP] Sending JSON...");
 
     gsmSerial.print(json);
 
     // Wait for data OK.
     String dataResponse;
-
     uint32_t dataStart = millis();
 
-    while (millis() - dataStart < 12000)
+    while (millis() - dataStart < 10000)
     {
         while (gsmSerial.available() > 0)
         {
             char c = gsmSerial.read();
-
             Serial.write(c);
             dataResponse += c;
 
-            if (
-                dataResponse.indexOf("\r\nOK\r\n") >= 0)
+            if (dataResponse.indexOf("\r\nOK\r\n") >= 0)
             {
                 goto data_sent;
             }
 
-            if (
-                dataResponse.indexOf("ERROR") >= 0)
+            if (dataResponse.indexOf("ERROR") >= 0)
             {
                 result.error = "HTTPDATA_SEND_ERROR";
-
-                sendATCommand(
-                    "AT+HTTPTERM",
-                    "",
-                    2000);
-
+                closeCameraHttpSession();
                 return result;
             }
         }
 
-        delay(10);
+        delay(2);
     }
 
     result.error = "HTTPDATA_SEND_TIMEOUT";
-
-    sendATCommand(
-        "AT+HTTPTERM",
-        "",
-        2000);
-
+    closeCameraHttpSession();
     return result;
 
 data_sent:
@@ -966,40 +916,17 @@ data_sent:
     // --------------------------------------------------------
 
     clearGSMBuffer();
+    gsmSerial.println("AT+HTTPACTION=1");
 
-    Serial.println();
-    Serial.println("[GSM TX] AT+HTTPACTION=1");
-
-    gsmSerial.println(
-        "AT+HTTPACTION=1");
-
-    // Giảm từ 120s xuống 25s để khi sóng 4G kẹt không giữ modem quá lâu
-    result =
-        waitHTTPAction(25000);
-
-    Serial.println();
-    Serial.println();
-    Serial.println("[HTTP] HTTPACTION RESULT");
-
-    Serial.print("[HTTP] STATUS : ");
-    Serial.println(result.status);
-
-    Serial.print("[HTTP] LENGTH : ");
-    Serial.println(result.dataLength);
+    result = waitHTTPAction(25000);
 
     if (!result.actionReceived)
     {
         if (result.error.length() == 0)
         {
-            result.error =
-                "NO_HTTPACTION_RESPONSE";
+            result.error = "NO_HTTPACTION_RESPONSE";
         }
-
-        sendATCommand(
-            "AT+HTTPTERM",
-            "",
-            3000);
-
+        closeCameraHttpSession();
         return result;
     }
 
@@ -1007,51 +934,26 @@ data_sent:
     // A76XX MODEM ERROR
     // --------------------------------------------------------
 
-    if (
-        result.status >= 700 &&
-        result.status <= 799)
+    if (result.status >= 700 && result.status <= 799)
     {
-        Serial.println();
-        Serial.println("================================");
-        Serial.println(" A7680C HTTP/TLS ERROR");
-        Serial.println("================================");
-
-        Serial.print("CODE: ");
-        Serial.println(result.status);
-
-        if (result.status == 715)
-        {
-            Serial.println(
-                "[TLS ERROR] HTTPS handshake failed.");
-        }
-
-        result.error =
-            "MODEM_HTTP_ERROR_" +
-            String(result.status);
-
-        sendATCommand(
-            "AT+HTTPTERM",
-            "",
-            3000);
-
+        result.error = "MODEM_HTTP_ERROR_" + String(result.status);
+        closeCameraHttpSession();
         return result;
     }
 
     // --------------------------------------------------------
-    // READ BODY
+    // READ BODY & KEEP HTTPS SESSION ALIVE FOR NEXT FRAME / GPS
     // --------------------------------------------------------
 
     if (result.dataLength > 0)
     {
-        result.body =
-            readHTTPBody(
-                result.dataLength);
+        result.body = readHTTPBody(result.dataLength);
     }
 
-    sendATCommand(
-        "AT+HTTPTERM",
-        "",
-        3000);
+    if (result.status < 200 || result.status >= 300)
+    {
+        closeCameraHttpSession();
+    }
 
     return result;
 }
@@ -1843,11 +1745,11 @@ GPSUploadResult postGPSLocation(
             "saved",
             true);
 
+    const String gpsLogObj = jsonObject(http.body, "gps_log");
     result.gpsLogId =
-        jsonLong(
-            http.body,
-            "gps_log_id",
-            0);
+        gpsLogObj.length() > 0
+            ? jsonLong(gpsLogObj, "id", 0)
+            : jsonLong(http.body, "gps_log_id", 0);
 
     result.reason =
         jsonString(
@@ -2170,33 +2072,9 @@ bool sendGPSToAllPhones()
 // automatically rebuilds the session once.
 // ============================================================
 
-static void closeCameraHttpSession()
-{
-    sendATCommand(
-        "AT+HTTPTERM",
-        "",
-        1500);
-
-    cameraHttpSessionReady = false;
-}
-
-static bool openCameraHttpSession()
-{
-    if (cameraHttpSessionReady)
-        return true;
-
-    if (!prepareHTTPSession())
-        return false;
-
-    if (!configureAzureHTTPS())
-    {
-        closeCameraHttpSession();
-        return false;
-    }
-
-    cameraHttpSessionReady = true;
-    return true;
-}
+// ============================================================
+// CAMERA REQUEST CONFIG (USES SHARED HTTPS KEEP-ALIVE SESSION)
+// ============================================================
 
 static bool configureCameraRequest(
     const String &deviceId,

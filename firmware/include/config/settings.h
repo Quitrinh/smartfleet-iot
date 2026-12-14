@@ -75,8 +75,8 @@
 // Khoảng cách tối thiểu giữa 2 lần đẩy sự kiện buồn ngủ lên Cloud
 #define DROWSY_CLOUD_COOLDOWN_MS        15000
 
-// Chu kỳ cập nhật ảnh Live Camera bình thường khi đang trong chuyến
-#define LIVE_CAMERA_UPLOAD_INTERVAL_MS  10000
+// Chu kỳ cập nhật ảnh Live Camera bình thường khi đang trong chuyến (chế độ mượt)
+#define LIVE_CAMERA_UPLOAD_INTERVAL_MS  250
 
 // Chiều lắp đặt cảm biến OV3660 (đổi thành 1 nếu ảnh trên Web bị ngược đầu/ngược trái phải)
 #define CAMERA_VFLIP                    0

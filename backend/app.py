@@ -3236,12 +3236,17 @@ async function refresh(){{
    const d=await r.json();
    if(d.found){{
      const age=d.captured_at?Date.now()-new Date(d.captured_at).getTime():0;
-     const live=!d.captured_at || age<15000;
+     const live=!d.captured_at || age<25000;
      setLive(live);
      document.getElementById('tripId').textContent=d.trip_id??'--';
      document.getElementById('mSize').textContent=d.size_bytes?Math.round(d.size_bytes/1024*10)/10+' KB':'--';
      document.getElementById('mUpdated').textContent=ageText(d.captured_at);
-     if(d.captured_at!==lastCaptured){{lastCaptured=d.captured_at;cam.src='/api/camera/latest/'+encodeURIComponent(DEVICE)+'?t='+t;}}
+     if(d.captured_at!==lastCaptured){{
+       lastCaptured=d.captured_at;
+       const preload=new Image();
+       preload.onload=()=>{{cam.src=preload.src;cam.style.display='block';empty.style.display='none';}};
+       preload.src='/api/camera/latest/'+encodeURIComponent(DEVICE)+'?t='+t;
+     }}
      cam.style.display='block'; empty.style.display='none';
    }}else{{setLive(false);cam.style.display='none';empty.style.display='block';}}
    if(d.alert_found){{
@@ -3250,10 +3255,11 @@ async function refresh(){{
      if(d.alert_captured_at!==lastAlertCaptured){{lastAlertCaptured=d.alert_captured_at;alertImg.src='/api/camera/alert/'+encodeURIComponent(DEVICE)+'?t='+t;}}
    }}
  }}catch(e){{setLive(false);document.getElementById('mStatus').textContent='Unavailable';}}
+ setTimeout(refresh,350);
 }}
 cam.onerror=()=>{{cam.style.display='none';empty.style.display='block';}};
 cam.onload=()=>{{cam.style.display='block';empty.style.display='none';}};
-refresh(); setInterval(refresh,1000);
+refresh();
 </script>
 </body>
 </html>"""

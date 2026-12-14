@@ -3,6 +3,7 @@
 
 #include <FS.h>
 #include <LittleFS.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,9 +16,37 @@ static bool fsReady = false;
 static size_t readOffset = 0;
 static uint32_t pendingCount = 0;
 
+// Kiểm tra file tồn tại trực tiếp qua POSIX stat để tránh log lỗi giả
+// "[E][vfs_api.cpp:105] open(): ... does not exist" của LittleFS.exists()
+static bool littlefsFileExists(const char *relPath)
+{
+    if (!relPath || relPath[0] == '\0')
+    {
+        return false;
+    }
+    char fullPath[96];
+    snprintf(
+        fullPath,
+        sizeof(fullPath),
+        "/littlefs%s%s",
+        (relPath[0] == '/') ? "" : "/",
+        relPath
+    );
+    struct stat st;
+    return (stat(fullPath, &st) == 0);
+}
+
 // ============================================================
 // INTERNAL HELPERS (CALLER HOLDS fsMutex)
 // ============================================================
+
+static void safeRemoveLittlefs(const char *path)
+{
+    if (littlefsFileExists(path))
+    {
+        LittleFS.remove(path);
+    }
+}
 
 static void saveReadOffsetLocked()
 {
@@ -31,7 +60,7 @@ static void saveReadOffsetLocked()
 
 static size_t loadReadOffsetLocked()
 {
-    if (!LittleFS.exists(IDX_FILE_PATH))
+    if (!littlefsFileExists(IDX_FILE_PATH))
     {
         return 0;
     }
@@ -90,7 +119,7 @@ static bool parseRecordLine(const String &line, GpsPointRecord &out)
 
 static uint32_t recountRemainingLocked()
 {
-    if (!LittleFS.exists(GPS_QUEUE_FILE_PATH))
+    if (!littlefsFileExists(GPS_QUEUE_FILE_PATH))
     {
         readOffset = 0;
         return 0;
@@ -131,7 +160,7 @@ static uint32_t recountRemainingLocked()
 
 static void compactQueueLocked(size_t skipRecords = 0)
 {
-    if (!LittleFS.exists(GPS_QUEUE_FILE_PATH))
+    if (!littlefsFileExists(GPS_QUEUE_FILE_PATH))
     {
         readOffset = 0;
         pendingCount = 0;
@@ -316,7 +345,7 @@ bool peekOfflineGps(
         return false;
     }
 
-    if (pendingCount == 0 || !LittleFS.exists(GPS_QUEUE_FILE_PATH))
+    if (pendingCount == 0 || !littlefsFileExists(GPS_QUEUE_FILE_PATH))
     {
         pendingCount = 0;
         xSemaphoreGive(fsMutex);
@@ -414,8 +443,8 @@ bool ackOfflineGps(size_t nextOffset)
 
     if (pendingCount == 0 || readOffset >= fsize)
     {
-        LittleFS.remove(GPS_QUEUE_FILE_PATH);
-        LittleFS.remove(IDX_FILE_PATH);
+        safeRemoveLittlefs(GPS_QUEUE_FILE_PATH);
+        safeRemoveLittlefs(IDX_FILE_PATH);
         readOffset = 0;
         pendingCount = 0;
     }
