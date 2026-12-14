@@ -1,4 +1,5 @@
 import os
+import json
 from datetime import datetime, timezone
 import psycopg
 from psycopg.rows import dict_row
@@ -2933,8 +2934,21 @@ def get_trip_gps_history(trip_id):
 
 CAMERA_DIR = os.path.join("/tmp", "smartfleet_camera")
 os.makedirs(CAMERA_DIR, exist_ok=True)
-_CAMERA_META = {}
-_CAMERA_ALERT_META = {}
+
+def _write_json_atomic(meta_path, payload):
+    tmp_path = meta_path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as mf:
+        json.dump(payload, mf)
+    os.replace(tmp_path, meta_path)
+
+def _read_json_safe(meta_path):
+    if not os.path.isfile(meta_path):
+        return None
+    try:
+        with open(meta_path, "r", encoding="utf-8") as mf:
+            return json.load(mf)
+    except Exception:
+        return None
 
 def _safe_camera_device_id(value):
     value = str(value or "").strip()
@@ -2981,14 +2995,18 @@ def camera_upload():
     os.replace(temp, path)
 
     captured_at = datetime.now(timezone.utc).isoformat()
-    _CAMERA_META[device_id] = {
+    live_meta = {
         "trip_id": trip_id,
         "captured_at": captured_at,
         "size_bytes": len(jpeg),
         "is_alert": is_alert
     }
+    _write_json_atomic(
+        os.path.join(CAMERA_DIR, f"{device_id}.meta.json"),
+        live_meta
+    )
 
-    # Lưu riêng ảnh bằng chứng cảnh báo buồn ngủ để ảnh Live 10s sau không ghi đè mất
+    # Lưu riêng ảnh bằng chứng cảnh báo buồn ngủ để ảnh Live sau không ghi đè mất
     if is_alert:
         alert_path = os.path.join(CAMERA_DIR, f"{device_id}_alert.jpg")
         alert_tmp = alert_path + ".tmp"
@@ -2996,11 +3014,14 @@ def camera_upload():
             af.write(jpeg)
         os.replace(alert_tmp, alert_path)
 
-        _CAMERA_ALERT_META[device_id] = {
-            "trip_id": trip_id,
-            "captured_at": captured_at,
-            "size_bytes": len(jpeg)
-        }
+        _write_json_atomic(
+            os.path.join(CAMERA_DIR, f"{device_id}_alert.meta.json"),
+            {
+                "trip_id": trip_id,
+                "captured_at": captured_at,
+                "size_bytes": len(jpeg)
+            }
+        )
 
     return jsonify(
         status="ok",
@@ -3068,10 +3089,10 @@ def camera_status(device_id):
     if not device_id:
         return jsonify(status="error", reason="INVALID_DEVICE_ID"), 400
 
-    meta = _CAMERA_META.get(device_id)
+    meta = _read_json_safe(os.path.join(CAMERA_DIR, f"{device_id}.meta.json"))
     path = os.path.join(CAMERA_DIR, f"{device_id}.jpg")
 
-    alert_meta = _CAMERA_ALERT_META.get(device_id)
+    alert_meta = _read_json_safe(os.path.join(CAMERA_DIR, f"{device_id}_alert.meta.json"))
     alert_path = os.path.join(CAMERA_DIR, f"{device_id}_alert.jpg")
     has_alert = (alert_meta is not None) or os.path.isfile(alert_path)
     if has_alert and alert_meta is None:

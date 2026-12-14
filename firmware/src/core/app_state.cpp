@@ -279,6 +279,21 @@ void updateSharedDrowsyState(
     }
 }
 
+bool hasPublishedCameraFrame(bool &outIsDrowsyEvent)
+{
+    outIsDrowsyEvent = false;
+    if (!cameraBufMutex || xSemaphoreTake(cameraBufMutex, pdMS_TO_TICKS(30)) != pdTRUE)
+    {
+        return false;
+    }
+
+    bool hasFrame = (gCamFrame.len > 0);
+    outIsDrowsyEvent = hasFrame && gCamFrame.isDrowsyEvent;
+
+    xSemaphoreGive(cameraBufMutex);
+    return hasFrame;
+}
+
 size_t getSharedCameraBufferCapacity()
 {
     return gCamFrame.capacity;

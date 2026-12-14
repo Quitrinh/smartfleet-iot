@@ -238,6 +238,9 @@ bool copyPublishedCameraFrame(
     uint32_t &outEyeClosedMs
 );
 
+// Kiểm tra nhanh xem có frame JPEG nào đang chờ upload trong PSRAM không
+bool hasPublishedCameraFrame(bool &outIsDrowsyEvent);
+
 size_t getSharedCameraBufferCapacity();
 
 #endif

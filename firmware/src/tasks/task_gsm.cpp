@@ -320,14 +320,18 @@ void taskGSM(void *pv)
         // --------------------------------------------------------
         // 3. ƯU TIÊN 2: ĐẨY SỰ KIỆN & ẢNH CẢNH BÁO BUỒN NGỦ MỨC 2
         // --------------------------------------------------------
-        EventBits_t bits = systemEvents ? xEventGroupGetBits(systemEvents) : 0;
+        bool pendingIsDrowsy = false;
+        bool pendingHasFrame = hasPublishedCameraFrame(pendingIsDrowsy);
 
-        if ((bits & BIT_DROWSY_UPLOAD_REQ) && localJpegBuf != nullptr)
+        if (pendingHasFrame && pendingIsDrowsy && localJpegBuf != nullptr)
         {
-            xEventGroupClearBits(
-                systemEvents,
-                BIT_DROWSY_UPLOAD_REQ | BIT_LIVE_CAM_UPLOAD_REQ
-            );
+            if (systemEvents)
+            {
+                xEventGroupClearBits(
+                    systemEvents,
+                    BIT_DROWSY_UPLOAD_REQ | BIT_LIVE_CAM_UPLOAD_REQ
+                );
+            }
 
             size_t jpegLen = 0;
             long evTripId = 0;
@@ -403,10 +407,8 @@ void taskGSM(void *pv)
             {
                 break;
             }
-            if (
-                systemEvents &&
-                (xEventGroupGetBits(systemEvents) & BIT_DROWSY_UPLOAD_REQ)
-            )
+            bool urgentDrowsy = false;
+            if (hasPublishedCameraFrame(urgentDrowsy) && urgentDrowsy)
             {
                 break;
             }
@@ -474,17 +476,22 @@ void taskGSM(void *pv)
         );
 
         // --------------------------------------------------------
-        // 5. ƯU TIÊN 4: ẢNH LIVE CAMERA ĐỊNH KỲ (KHI MẠNG RẢNH)
+        // 5. ƯU TIÊN 4: ẢNH LIVE CAMERA ĐỊNH KỲ (LUỒNG MƯỢT LIÊN TỤC)
         // --------------------------------------------------------
-        bits = systemEvents ? xEventGroupGetBits(systemEvents) : 0;
+        pendingIsDrowsy = false;
+        pendingHasFrame = hasPublishedCameraFrame(pendingIsDrowsy);
         if (
-            (bits & BIT_LIVE_CAM_UPLOAD_REQ) &&
+            pendingHasFrame &&
+            !pendingIsDrowsy &&
             localJpegBuf != nullptr &&
             uxQueueMessagesWaiting(authRequestQueue) == 0 &&
             getPendingOfflineGpsCount() <= 2
         )
         {
-            xEventGroupClearBits(systemEvents, BIT_LIVE_CAM_UPLOAD_REQ);
+            if (systemEvents)
+            {
+                xEventGroupClearBits(systemEvents, BIT_LIVE_CAM_UPLOAD_REQ);
+            }
 
             size_t jpegLen = 0;
             long tripId = 0;
@@ -524,20 +531,21 @@ void taskGSM(void *pv)
             }
         }
 
-        // Chờ sự kiện mới cực ngắn (25 ms) để đẩy luồng Camera mượt liên tục
+        // QUAN TRỌNG: xClearOnExit = pdFALSE để KHÔNG tự xóa mất cờ sự kiện trước vòng lặp mới!
         if (systemEvents)
         {
             xEventGroupWaitBits(
                 systemEvents,
                 BIT_NEED_SIM | BIT_DROWSY_UPLOAD_REQ | BIT_LIVE_CAM_UPLOAD_REQ,
-                pdTRUE,
                 pdFALSE,
-                pdMS_TO_TICKS(25)
+                pdFALSE,
+                pdMS_TO_TICKS(20)
             );
+            xEventGroupClearBits(systemEvents, BIT_NEED_SIM);
         }
         else
         {
-            vTaskDelay(pdMS_TO_TICKS(25));
+            vTaskDelay(pdMS_TO_TICKS(20));
         }
     }
 }
