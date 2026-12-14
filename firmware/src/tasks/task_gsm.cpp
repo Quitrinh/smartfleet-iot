@@ -336,6 +336,7 @@ void taskGSM(void *pv)
             size_t jpegLen = 0;
             long evTripId = 0;
             bool isDrowsy = false;
+            bool faceDetected = false;
             double evLat = 0.0;
             double evLng = 0.0;
             float perclos = 0.0f;
@@ -347,6 +348,7 @@ void taskGSM(void *pv)
                     jpegLen,
                     evTripId,
                     isDrowsy,
+                    faceDetected,
                     evLat,
                     evLng,
                     perclos,
@@ -361,16 +363,7 @@ void taskGSM(void *pv)
                     (unsigned)jpegLen
                 );
 
-                // Ghi nhận sự kiện cảnh báo buồn ngủ kèm tọa độ lên bảng access_logs
-                postAccessEvent(
-                    String(snap.deviceId),
-                    "DROWSINESS_ALERT",
-                    String(snap.driverCode),
-                    "",
-                    evLat,
-                    evLng
-                );
-
+                // Đẩy ảnh sự kiện buồn ngủ lên trước để Web hiện ngay tức thì
                 if (evTripId > 0)
                 {
                     CameraUploadResult camRes = postCameraImage(
@@ -378,7 +371,10 @@ void taskGSM(void *pv)
                         evTripId,
                         localJpegBuf,
                         jpegLen,
-                        true
+                        true,
+                        faceDetected,
+                        perclos,
+                        eyeMs
                     );
                     if (!camRes.requestOK)
                     {
@@ -389,6 +385,16 @@ void taskGSM(void *pv)
                         consecutiveNetErrors = 0;
                     }
                 }
+
+                // Ghi nhận sự kiện cảnh báo buồn ngủ kèm tọa độ lên bảng access_logs
+                postAccessEvent(
+                    String(snap.deviceId),
+                    "DROWSINESS_ALERT",
+                    String(snap.driverCode),
+                    "",
+                    evLat,
+                    evLng
+                );
             }
         }
 
@@ -496,6 +502,7 @@ void taskGSM(void *pv)
             size_t jpegLen = 0;
             long tripId = 0;
             bool isDrowsy = false;
+            bool faceDetected = false;
             double lat = 0.0;
             double lng = 0.0;
             float perclos = 0.0f;
@@ -507,6 +514,7 @@ void taskGSM(void *pv)
                     jpegLen,
                     tripId,
                     isDrowsy,
+                    faceDetected,
                     lat,
                     lng,
                     perclos,
@@ -518,7 +526,11 @@ void taskGSM(void *pv)
                     String(snap.deviceId),
                     tripId,
                     localJpegBuf,
-                    jpegLen
+                    jpegLen,
+                    false,
+                    faceDetected,
+                    perclos,
+                    eyeMs
                 );
                 if (!camRes.requestOK)
                 {

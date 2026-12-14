@@ -119,25 +119,29 @@ void taskGPS(void *pv)
             );
         }
 
-        // 3. Kiểm tra luật ghi điểm lộ trình khi chuyến đang chạy
+        // 3. Kiểm tra luật ghi điểm lộ trình khi chuyến đang chạy (GPS luôn detect 20Hz)
         if (snap.tripActive && snap.tripId > 0 && readyFix)
         {
+            double distFromPrevM = hasPrevRecorded
+                                       ? gpsDistanceMeters(prevLat, prevLng, lat, lng)
+                                       : 0.0;
+
+            // Khi xe đang chạy: lưu mỗi 12s; khi xe đỗ yên 1 chỗ (< 2.5 km/h & < 15m): giãn 30s
+            // để nhường tối đa băng thông 4G cho luồng Live Camera liên tục.
+            const bool isMoving = (speedKmh >= 2.5) || (distFromPrevM >= 15.0);
+            const uint32_t targetIntervalMs =
+                isMoving ? GPS_TRACKING_INTERVAL_MS : GPS_STATIONARY_INTERVAL_MS;
+
             bool triggerByTime =
                 (lastRecordSavedMs == 0) ||
-                ((uint32_t)(now - lastRecordSavedMs) >= GPS_TRACKING_INTERVAL_MS);
+                ((uint32_t)(now - lastRecordSavedMs) >= targetIntervalMs);
 
-            bool triggerByDist = false;
+            bool triggerByDist = hasPrevRecorded && (distFromPrevM >= GPS_DISTANCE_THRESHOLD_M);
             bool triggerByTurn = false;
 
             if (hasPrevRecorded)
             {
-                double distM = gpsDistanceMeters(prevLat, prevLng, lat, lng);
-                if (distM >= GPS_DISTANCE_THRESHOLD_M)
-                {
-                    triggerByDist = true;
-                }
-
-                // Bắt góc cua khi xe đang chạy thực tế (tối thiểu cách điểm trước 3s)
+                // Bắt góc cua ngay lập tức khi xe đang chạy thực tế (tối thiểu cách điểm trước 3s)
                 if (
                     speedKmh >= GPS_MIN_SPEED_FOR_HEADING_KMH &&
                     (uint32_t)(now - lastRecordSavedMs) >= 3000 &&

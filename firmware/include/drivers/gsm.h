@@ -337,7 +337,10 @@ CameraUploadResult postCameraImage(
     long tripId,
     const uint8_t *jpegData,
     size_t jpegLength,
-    bool isDrowsyAlert = false
+    bool isDrowsyAlert = false,
+    bool faceDetected = false,
+    float perclosPct = 0.0f,
+    uint32_t eyeClosedMs = 0
 );
 
 

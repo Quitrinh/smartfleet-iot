@@ -304,6 +304,7 @@ bool publishCameraFrameForUpload(
     size_t jpegLen,
     long tripId,
     bool isDrowsyEvent,
+    bool faceDetected,
     double lat,
     double lng,
     float perclosPct,
@@ -320,12 +321,13 @@ bool publishCameraFrameForUpload(
         return false;
     }
 
-    if (!cameraBufMutex || xSemaphoreTake(cameraBufMutex, pdMS_TO_TICKS(100)) != pdTRUE)
+    if (!cameraBufMutex || xSemaphoreTake(cameraBufMutex, pdMS_TO_TICKS(50)) != pdTRUE)
     {
         return false;
     }
 
-    // Không để ảnh live thường ghi đè lên ảnh sự kiện buồn ngủ chưa kịp upload
+    // Bảo vệ tuyệt đối ảnh sự kiện buồn ngủ chưa kịp gửi lên Azure;
+    // ngược lại nếu chỉ là ảnh Live thường thì luôn cập nhật frame mới nhất (0ms lag).
     if (gCamFrame.isDrowsyEvent && !isDrowsyEvent && gCamFrame.len > 0)
     {
         xSemaphoreGive(cameraBufMutex);
@@ -336,6 +338,7 @@ bool publishCameraFrameForUpload(
     gCamFrame.len = jpegLen;
     gCamFrame.tripId = tripId;
     gCamFrame.isDrowsyEvent = isDrowsyEvent;
+    gCamFrame.faceDetected = faceDetected;
     gCamFrame.eventLat = lat;
     gCamFrame.eventLng = lng;
     gCamFrame.perclosPct = perclosPct;
@@ -360,6 +363,7 @@ bool copyPublishedCameraFrame(
     size_t &outLen,
     long &outTripId,
     bool &outIsDrowsyEvent,
+    bool &outFaceDetected,
     double &outLat,
     double &outLng,
     float &outPerclosPct,
@@ -372,7 +376,7 @@ bool copyPublishedCameraFrame(
         return false;
     }
 
-    if (!cameraBufMutex || xSemaphoreTake(cameraBufMutex, pdMS_TO_TICKS(150)) != pdTRUE)
+    if (!cameraBufMutex || xSemaphoreTake(cameraBufMutex, pdMS_TO_TICKS(100)) != pdTRUE)
     {
         return false;
     }
@@ -387,6 +391,7 @@ bool copyPublishedCameraFrame(
     outLen = gCamFrame.len;
     outTripId = gCamFrame.tripId;
     outIsDrowsyEvent = gCamFrame.isDrowsyEvent;
+    outFaceDetected = gCamFrame.faceDetected;
     outLat = gCamFrame.eventLat;
     outLng = gCamFrame.eventLng;
     outPerclosPct = gCamFrame.perclosPct;

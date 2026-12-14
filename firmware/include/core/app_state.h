@@ -136,6 +136,7 @@ struct SharedCameraFrame
     size_t len;
     long tripId;
     bool isDrowsyEvent;
+    bool faceDetected;
     double eventLat;
     double eventLng;
     float perclosPct;
@@ -219,6 +220,7 @@ bool publishCameraFrameForUpload(
     size_t jpegLen,
     long tripId,
     bool isDrowsyEvent,
+    bool faceDetected,
     double lat,
     double lng,
     float perclosPct,
@@ -232,6 +234,7 @@ bool copyPublishedCameraFrame(
     size_t &outLen,
     long &outTripId,
     bool &outIsDrowsyEvent,
+    bool &outFaceDetected,
     double &outLat,
     double &outLng,
     float &outPerclosPct,

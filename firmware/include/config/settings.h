@@ -24,8 +24,9 @@
 // Thời gian tối đa chờ GPS lấy vị trí (legacy helper)
 #define GPS_FIX_TIMEOUT_MS              8000
 
-// Chu kỳ lấy điểm chuẩn khi xe đang chạy chuyến
-#define GPS_TRACKING_INTERVAL_MS        15000
+// Chu kỳ lấy điểm chuẩn khi xe đang di chuyển và khi xe đứng yên
+#define GPS_TRACKING_INTERVAL_MS        12000
+#define GPS_STATIONARY_INTERVAL_MS      30000
 
 // Luật ghi điểm thông minh: 15s HOẶC >= 50m HOẶC đổi hướng >= 25 độ
 #define GPS_DISTANCE_THRESHOLD_M        50.0
@@ -75,8 +76,8 @@
 // Khoảng cách tối thiểu giữa 2 lần đẩy sự kiện buồn ngủ lên Cloud
 #define DROWSY_CLOUD_COOLDOWN_MS        15000
 
-// Chu kỳ cập nhật ảnh Live Camera bình thường khi đang trong chuyến (chế độ mượt)
-#define LIVE_CAMERA_UPLOAD_INTERVAL_MS  250
+// Cập nhật frame mới nhất liên tục (0ms gap) giữa Core 1 -> Core 0
+#define LIVE_CAMERA_UPLOAD_INTERVAL_MS  80
 
 // Chiều lắp đặt cảm biến OV3660 (đổi thành 1 nếu ảnh trên Web bị ngược đầu/ngược trái phải)
 #define CAMERA_VFLIP                    0

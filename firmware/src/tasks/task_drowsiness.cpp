@@ -571,12 +571,30 @@ void taskDrowsiness(void *pv)
                         fb->len,
                         snap.tripId,
                         true,
+                        faceFound,
                         snap.latitude,
                         snap.longitude,
                         perclosPct,
                         eyeClosedAccumMs))
                 {
                     lastCloudEventMs = now;
+                    lastLiveUploadMs = now;
+                }
+            }
+            else if ((uint32_t)(now - lastLiveUploadMs) >= LIVE_CAMERA_UPLOAD_INTERVAL_MS)
+            {
+                // Trong thời gian cooldown sự kiện, vẫn cập nhật luồng ảnh Live bình thường
+                if (publishCameraFrameForUpload(
+                        fb->buf,
+                        fb->len,
+                        snap.tripId,
+                        false,
+                        faceFound,
+                        snap.latitude,
+                        snap.longitude,
+                        perclosPct,
+                        eyeClosedAccumMs))
+                {
                     lastLiveUploadMs = now;
                 }
             }
@@ -599,15 +617,7 @@ void taskDrowsiness(void *pv)
                 );
                 outputDrowsyWarnPulse();
             }
-        }
-        else
-        {
-            if (systemEvents)
-            {
-                xEventGroupClearBits(systemEvents, BIT_DROWSY_ALARM_ACTIVE);
-            }
 
-            // Khi lái xe bình thường, cập nhật ảnh live preview lên Web mỗi 10s
             if (
                 lastLiveUploadMs == 0 ||
                 (uint32_t)(now - lastLiveUploadMs) >= LIVE_CAMERA_UPLOAD_INTERVAL_MS
@@ -618,10 +628,39 @@ void taskDrowsiness(void *pv)
                         fb->len,
                         snap.tripId,
                         false,
+                        faceFound,
                         snap.latitude,
                         snap.longitude,
                         perclosPct,
-                        0))
+                        eyeClosedAccumMs))
+                {
+                    lastLiveUploadMs = now;
+                }
+            }
+        }
+        else
+        {
+            if (systemEvents)
+            {
+                xEventGroupClearBits(systemEvents, BIT_DROWSY_ALARM_ACTIVE);
+            }
+
+            // Luôn nạp sẵn frame mới nhất vào PSRAM để Core 0 đẩy liên tục back-to-back
+            if (
+                lastLiveUploadMs == 0 ||
+                (uint32_t)(now - lastLiveUploadMs) >= LIVE_CAMERA_UPLOAD_INTERVAL_MS
+            )
+            {
+                if (publishCameraFrameForUpload(
+                        fb->buf,
+                        fb->len,
+                        snap.tripId,
+                        false,
+                        faceFound,
+                        snap.latitude,
+                        snap.longitude,
+                        perclosPct,
+                        eyeClosedAccumMs))
                 {
                     lastLiveUploadMs = now;
                 }

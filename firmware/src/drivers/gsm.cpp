@@ -10,7 +10,8 @@
 
 static HardwareSerial gsmSerial(2);
 
-#define GSM_BAUD 115200
+#define GSM_BAUD_DEFAULT 115200
+#define GSM_BAUD_FAST    230400
 
 // ============================================================
 // AZURE
@@ -108,20 +109,25 @@ static void drainGSMInput(uint32_t quietMs = 200)
 // SEND AT COMMAND
 // ============================================================
 
-bool sendATCommand(
+static bool sendATCommandInternal(
     const char *command,
     const char *expected,
-    uint32_t timeoutMs)
+    uint32_t timeoutMs,
+    bool verbose)
 {
     clearGSMBuffer();
 
-    Serial.println();
-    Serial.print("[GSM TX] ");
-    Serial.println(command);
+    if (verbose)
+    {
+        Serial.println();
+        Serial.print("[GSM TX] ");
+        Serial.println(command);
+    }
 
     gsmSerial.println(command);
 
     String response;
+    response.reserve(128);
 
     uint32_t start = millis();
 
@@ -134,7 +140,10 @@ bool sendATCommand(
             if (c == '\0')
                 continue;
 
-            Serial.write(c);
+            if (verbose)
+            {
+                Serial.write(c);
+            }
 
             response += c;
 
@@ -143,26 +152,31 @@ bool sendATCommand(
                 strlen(expected) > 0 &&
                 response.indexOf(expected) >= 0)
             {
-                Serial.println();
-                Serial.print("[GSM] FOUND: ");
-                Serial.println(expected);
+                if (verbose)
+                {
+                    Serial.println();
+                    Serial.print("[GSM] FOUND: ");
+                    Serial.println(expected);
+                }
 
                 return true;
             }
 
             if (response.indexOf("ERROR") >= 0)
             {
-                Serial.println();
-                Serial.println("[GSM] ERROR");
+                if (verbose)
+                {
+                    Serial.println();
+                    Serial.println("[GSM] ERROR");
+                }
 
                 return false;
             }
         }
 
-        delay(2);
+        delay(1);
     }
 
-    // expected rỗng nghĩa là command được dùng best-effort.
     if (
         expected == nullptr ||
         strlen(expected) == 0)
@@ -170,10 +184,29 @@ bool sendATCommand(
         return true;
     }
 
-    Serial.println();
-    Serial.println("[GSM] TIMEOUT");
+    if (verbose)
+    {
+        Serial.println();
+        Serial.println("[GSM] TIMEOUT");
+    }
 
     return false;
+}
+
+bool sendATCommand(
+    const char *command,
+    const char *expected,
+    uint32_t timeoutMs)
+{
+    return sendATCommandInternal(command, expected, timeoutMs, true);
+}
+
+static bool sendATCommandQuiet(
+    const char *command,
+    const char *expected,
+    uint32_t timeoutMs)
+{
+    return sendATCommandInternal(command, expected, timeoutMs, false);
 }
 
 // ============================================================
@@ -216,80 +249,90 @@ bool initGSM()
     tlsContextConfigured = false;
     Serial.println();
     Serial.println("================================");
-    Serial.println(" GSM INITIALIZATION");
+    Serial.println(" GSM INITIALIZATION (FAST UART)");
     Serial.println("================================");
 
+    gsmSerial.setRxBufferSize(2048);
+
+    // 1. Thử kết nối nhanh ở 230400 trước (trường hợp ESP32 vừa reset nóng khi A7680C đã ở 230400)
     gsmSerial.begin(
-        GSM_BAUD,
+        GSM_BAUD_FAST,
         SERIAL_8N1,
         GSM_RX_PIN,
         GSM_TX_PIN);
 
-    delay(3000);
+    delay(400);
 
-    for (int i = 1; i <= 10; i++)
+    bool modemFound = false;
+    uint32_t activeBaud = GSM_BAUD_FAST;
+
+    for (int fastTry = 1; fastTry <= 2; fastTry++)
     {
-        Serial.print("[GSM] AT attempt: ");
-        Serial.println(i);
-
-        if (
-            sendATCommand(
-                "AT",
-                "OK",
-                2000))
+        if (sendATCommandQuiet("AT", "OK", 500))
         {
-            Serial.println("[GSM] MODEM READY");
-
-            sendATCommand(
-                "ATE0",
-                "OK",
-                2000);
-
-            sendATCommand(
-                "AT+CMGF=1",
-                "OK",
-                2000);
-
-            sendATCommand(
-                "AT+CSCS=\"GSM\"",
-                "OK",
-                2000);
-
-            // --------------------------------------------
-            // DIAGNOSTIC
-            // --------------------------------------------
-
-            Serial.println();
-            Serial.println("================================");
-            Serial.println(" A7680C DIAGNOSTIC");
-            Serial.println("================================");
-
-            sendATCommand(
-                "ATI",
-                "OK",
-                5000);
-
-            sendATCommand(
-                "AT+CGMR",
-                "OK",
-                5000);
-
-            sendATCommand(
-                "AT+CSSLCFG?",
-                "OK",
-                5000);
-
-            Serial.println("================================");
-
-            return true;
+            modemFound = true;
+            Serial.println("[GSM] Modem already running at 230400 baud!");
+            break;
         }
-
-        delay(1000);
+        delay(150);
     }
 
-    Serial.println("[GSM] MODEM NOT RESPONDING");
+    // 2. Nếu chưa phản hồi, mở ở tốc độ mặc định 115200 rồi đàm phán nâng lên 230400
+    if (!modemFound)
+    {
+        gsmSerial.updateBaudRate(GSM_BAUD_DEFAULT);
+        activeBaud = GSM_BAUD_DEFAULT;
+        delay(1500);
 
-    return false;
+        for (int i = 1; i <= 10; i++)
+        {
+            Serial.print("[GSM] AT attempt (115200): ");
+            Serial.println(i);
+
+            if (sendATCommand("AT", "OK", 1500))
+            {
+                modemFound = true;
+
+                // Nâng tốc độ UART phiên hiện tại lên 230400 để bắn ảnh JPEG nhanh gấp đôi
+                if (sendATCommand("AT+IPR=230400", "OK", 1500))
+                {
+                    delay(60);
+                    gsmSerial.updateBaudRate(GSM_BAUD_FAST);
+                    delay(60);
+
+                    if (
+                        sendATCommandQuiet("AT", "OK", 600) ||
+                        sendATCommandQuiet("AT", "OK", 600))
+                    {
+                        activeBaud = GSM_BAUD_FAST;
+                        Serial.println("[GSM] UART upgraded to 230400 baud!");
+                    }
+                    else
+                    {
+                        gsmSerial.updateBaudRate(GSM_BAUD_DEFAULT);
+                        activeBaud = GSM_BAUD_DEFAULT;
+                        Serial.println("[GSM] Fallback to 115200 baud.");
+                    }
+                }
+                break;
+            }
+            delay(800);
+        }
+    }
+
+    if (!modemFound)
+    {
+        Serial.println("[GSM] MODEM NOT RESPONDING");
+        return false;
+    }
+
+    Serial.printf("[GSM] MODEM READY @ %lu baud\n", (unsigned long)activeBaud);
+
+    sendATCommandQuiet("ATE0", "OK", 1500);
+    sendATCommandQuiet("AT+CMGF=1", "OK", 1500);
+    sendATCommandQuiet("AT+CSCS=\"GSM\"", "OK", 1500);
+
+    return true;
 }
 
 // ============================================================
@@ -2079,14 +2122,23 @@ bool sendGPSToAllPhones()
 static bool configureCameraRequest(
     const String &deviceId,
     long tripId,
-    bool isDrowsyAlert)
+    bool isDrowsyAlert,
+    bool faceDetected,
+    float perclosPct,
+    uint32_t eyeClosedMs)
 {
     String url =
         String(CAMERA_URL) +
         "?device_id=" +
         deviceId +
         "&trip_id=" +
-        String(tripId);
+        String(tripId) +
+        "&face=" +
+        String(faceDetected ? 1 : 0) +
+        "&perclos=" +
+        String(perclosPct, 1) +
+        "&eye_ms=" +
+        String(eyeClosedMs);
 
     if (isDrowsyAlert)
     {
@@ -2098,18 +2150,18 @@ static bool configureCameraRequest(
         url +
         "\"";
 
-    if (!sendATCommand(
+    if (!sendATCommandQuiet(
             urlCommand.c_str(),
             "OK",
-            2500))
+            2000))
     {
         return false;
     }
 
-    if (!sendATCommand(
+    if (!sendATCommandQuiet(
             "AT+HTTPPARA=\"CONTENT\",\"image/jpeg\"",
             "OK",
-            2500))
+            2000))
     {
         return false;
     }
@@ -2122,7 +2174,10 @@ CameraUploadResult postCameraImage(
     long tripId,
     const uint8_t *jpegData,
     size_t jpegLength,
-    bool isDrowsyAlert)
+    bool isDrowsyAlert,
+    bool faceDetected,
+    float perclosPct,
+    uint32_t eyeClosedMs)
 {
     CameraUploadResult result;
 
@@ -2143,37 +2198,31 @@ CameraUploadResult postCameraImage(
 
     const uint32_t uploadStartedAt = millis();
 
-    Serial.println();
-    Serial.println("================================");
-    Serial.println(" CAMERA FAST UPLOAD");
-    Serial.println("================================");
-    Serial.print("[CAMERA] JPEG : ");
-    Serial.print(jpegLength);
-    Serial.println(" bytes");
-
-    // --------------------------------------------------------
-    // REUSE HTTP/TLS SESSION
-    // --------------------------------------------------------
-    // Try the existing camera HTTP context first. If GPS/auth
-    // closed it, rebuild once and retry the request parameters.
-    // --------------------------------------------------------
-
     if (!openCameraHttpSession())
     {
         result.reason = "HTTP_SESSION_FAILED";
         return result;
     }
 
-    if (!configureCameraRequest(deviceId, tripId, isDrowsyAlert))
+    if (!configureCameraRequest(
+            deviceId,
+            tripId,
+            isDrowsyAlert,
+            faceDetected,
+            perclosPct,
+            eyeClosedMs))
     {
-        Serial.println(
-            "[CAMERA FAST] Session stale -> reconnect once.");
-
         closeCameraHttpSession();
 
         if (
             !openCameraHttpSession() ||
-            !configureCameraRequest(deviceId, tripId, isDrowsyAlert))
+            !configureCameraRequest(
+                deviceId,
+                tripId,
+                isDrowsyAlert,
+                faceDetected,
+                perclosPct,
+                eyeClosedMs))
         {
             result.reason = "HTTP_CONFIG_FAILED";
             closeCameraHttpSession();
@@ -2181,27 +2230,20 @@ CameraUploadResult postCameraImage(
         }
     }
 
-    // A 5-10 KB QVGA JPEG normally reaches DOWNLOAD quickly.
-    // Keep a generous modem-side data timeout, while the local
-    // wait is reduced from the previous 5 seconds.
     String dataCommand =
         "AT+HTTPDATA=" +
         String(jpegLength) +
         ",10000";
 
-    if (!sendATCommand(
+    if (!sendATCommandQuiet(
             dataCommand.c_str(),
             "DOWNLOAD",
-            2500))
+            2000))
     {
         result.reason = "HTTPDATA_FAILED";
         closeCameraHttpSession();
         return result;
     }
-
-    Serial.print("[CAMERA] Sending ");
-    Serial.print(jpegLength);
-    Serial.println(" bytes...");
 
     const size_t bytesSent =
         gsmSerial.write(jpegData, jpegLength);
@@ -2213,22 +2255,17 @@ CameraUploadResult postCameraImage(
         return result;
     }
 
-    // --------------------------------------------------------
-    // WAIT FOR A7680C TO ACCEPT JPEG DATA
-    // --------------------------------------------------------
-
     String response;
-    response.reserve(128);
+    response.reserve(64);
 
     uint32_t start = millis();
     bool dataOK = false;
 
-    while (millis() - start < 12000)
+    while (millis() - start < 10000)
     {
         while (gsmSerial.available() > 0)
         {
             char c = gsmSerial.read();
-            Serial.write(c);
             response += c;
 
             if (response.indexOf("\r\nOK\r\n") >= 0)
@@ -2240,16 +2277,14 @@ CameraUploadResult postCameraImage(
             if (response.indexOf("ERROR") >= 0)
                 break;
 
-            // Prevent a noisy modem response from growing the
-            // Arduino String indefinitely.
-            if (response.length() > 256)
-                response.remove(0, 128);
+            if (response.length() > 192)
+                response.remove(0, 96);
         }
 
         if (dataOK || response.indexOf("ERROR") >= 0)
             break;
 
-        delay(2);
+        delay(1);
     }
 
     if (!dataOK)
@@ -2259,41 +2294,75 @@ CameraUploadResult postCameraImage(
         return result;
     }
 
-    // --------------------------------------------------------
-    // POST CURRENT JPEG
-    // --------------------------------------------------------
-
     clearGSMBuffer();
-
-    Serial.println();
-    Serial.println("[GSM TX] AT+HTTPACTION=1");
     gsmSerial.println("AT+HTTPACTION=1");
 
-    // The old code allowed 120 seconds. For live camera that can
-    // freeze the whole loop for too long. 25 seconds still gives
-    // 4G/Azure enough recovery room; a failure closes the session
-    // and the next frame reconnects cleanly.
-    HTTPResult http = waitHTTPAction(25000);
+    // Chờ kết quả HTTPACTION nhanh gọn, không nhại ra Serial để tiết kiệm thời gian
+    HTTPResult http;
+    http.actionReceived = false;
+    http.status = 0;
+    http.dataLength = 0;
 
+    String actResp;
+    actResp.reserve(96);
+    uint32_t actStart = millis();
+
+    while (millis() - actStart < 20000)
+    {
+        while (gsmSerial.available() > 0)
+        {
+            char c = gsmSerial.read();
+            actResp += c;
+
+            if (actResp.indexOf("*ATREADY") >= 0)
+            {
+                http.error = "MODEM_RESTART";
+                goto action_done;
+            }
+
+            if (actResp.indexOf("+HTTPACTION:") >= 0)
+            {
+                delay(15);
+                while (gsmSerial.available() > 0)
+                {
+                    actResp += (char)gsmSerial.read();
+                }
+
+                int st = 0;
+                int len = 0;
+                if (parseHTTPAction(actResp, st, len))
+                {
+                    http.actionReceived = true;
+                    http.status = st;
+                    http.dataLength = len;
+                    goto action_done;
+                }
+            }
+
+            if (actResp.indexOf("ERROR") >= 0)
+            {
+                http.error = "HTTPACTION_ERROR";
+                goto action_done;
+            }
+        }
+        delay(1);
+    }
+    http.error = "HTTPACTION_TIMEOUT";
+
+action_done:
     result.httpStatus = http.status;
 
     if (!http.actionReceived)
     {
         result.reason =
-            http.error.length() > 0
-                ? http.error
-                : "HTTP_REQUEST_FAILED";
-
+            http.error.length() > 0 ? http.error : "HTTP_REQUEST_FAILED";
         closeCameraHttpSession();
         return result;
     }
 
     if (http.status >= 700 && http.status <= 799)
     {
-        result.reason =
-            "MODEM_HTTP_ERROR_" +
-            String(http.status);
-
+        result.reason = "MODEM_HTTP_ERROR_" + String(http.status);
         closeCameraHttpSession();
         return result;
     }
@@ -2304,22 +2373,23 @@ CameraUploadResult postCameraImage(
     {
         result.uploaded = true;
         result.reason = "OK";
-
-        // IMPORTANT: do NOT HTTPTERM here.
-        // Keep the session for the next camera frame.
     }
     else
     {
         result.uploaded = false;
         result.reason = "HTTP_" + String(http.status);
-
-        // Unknown server state: reconnect on next frame.
         closeCameraHttpSession();
     }
 
-    Serial.print("[CAMERA FAST] Total upload time: ");
-    Serial.print(millis() - uploadStartedAt);
-    Serial.println(" ms");
+    Serial.printf(
+        "[CAM 4G] %uB -> HTTP %d in %lums (alert=%d face=%d P=%.0f%%)\n",
+        (unsigned)jpegLength,
+        result.httpStatus,
+        (unsigned long)(millis() - uploadStartedAt),
+        isDrowsyAlert ? 1 : 0,
+        faceDetected ? 1 : 0,
+        perclosPct
+    );
 
     return result;
 }

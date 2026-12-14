@@ -149,7 +149,9 @@ bool initCamera()
     //
     // --------------------------------------------------------
 
-    config.jpeg_quality = 12;
+    // Chất lượng 15 ở QVGA 320x240 giữ nét khuôn mặt cho AI nhưng giảm kích thước
+    // còn ~4-6 KB giúp tốc độ đẩy ảnh liên tục qua 4G tăng gấp đôi.
+    config.jpeg_quality = 15;
 
 
     // ========================================================
