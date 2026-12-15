@@ -294,9 +294,8 @@ void outputDrowsyWarnPulse()
     lockOutput();
     setLedRaw(255, 180, 0);
     digitalWrite(BUZZER_PIN, HIGH);
-    vTaskDelay(pdMS_TO_TICKS(110));
+    vTaskDelay(pdMS_TO_TICKS(70));
     digitalWrite(BUZZER_PIN, LOW);
-    vTaskDelay(pdMS_TO_TICKS(90));
     setLedRaw(0, 0, 0);
     unlockOutput();
 }
@@ -313,10 +312,13 @@ void outputDrowsyAlarmPulse()
     {
         setLedRaw(255, 0, 0);
         digitalWrite(BUZZER_PIN, HIGH);
-        vTaskDelay(pdMS_TO_TICKS(180));
+        vTaskDelay(pdMS_TO_TICKS(70));
         setLedRaw(0, 0, 0);
         digitalWrite(BUZZER_PIN, LOW);
-        vTaskDelay(pdMS_TO_TICKS(80));
+        if (i == 0)
+        {
+            vTaskDelay(pdMS_TO_TICKS(40));
+        }
     }
     unlockOutput();
 }

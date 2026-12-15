@@ -254,7 +254,12 @@ bool initGSM()
     Serial.println(" GSM INITIALIZATION (115200)");
     Serial.println("================================");
 
-    gsmSerial.setRxBufferSize(2048);
+    static bool gsmRxBufConfigured = false;
+    if (!gsmRxBufConfigured)
+    {
+        gsmSerial.setRxBufferSize(2048);
+        gsmRxBufConfigured = true;
+    }
 
     // Nếu modem vẫn đang giữ 230400 từ phiên chạy trước (chưa ngắt nguồn), hạ sạch về 115200
     gsmSerial.begin(230400, SERIAL_8N1, GSM_RX_PIN, GSM_TX_PIN);

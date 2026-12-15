@@ -9,96 +9,29 @@
 
     <link
         rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+    >
+
+    <link
+        rel="stylesheet"
+        href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css"
+    >
+
+    <link
+        rel="stylesheet"
         href="{{ url_for('static', filename='css/drivers.css') }}"
+    >
+
+    <link
+        rel="stylesheet"
+        href="{{ url_for('static', filename='css/smartfleet-theme.css') }}"
     >
 </head>
 
 <body>
 
-<!-- =========================================================
-     SIDEBAR
-========================================================= -->
-
-<aside class="sidebar">
-
-    <div class="brand">
-
-        <div class="brand-logo">
-            SF
-        </div>
-
-        <div>
-            <strong>SmartFleet</strong>
-            <span>Fleet Management</span>
-        </div>
-
-    </div>
-
-
-    <nav class="navigation">
-
-        <a href="/dashboard">
-            Dashboard
-        </a>
-
-        <a href="/vehicles">
-            Phương tiện
-        </a>
-
-        <a
-            href="/drivers"
-            class="active"
-        >
-            Tài xế
-        </a>
-
-        <a href="/trips">
-            Chuyến đi
-        </a>
-
-        <a href="/dashboard">
-            Theo dõi GPS
-        </a>
-
-        <a href="/alerts">
-            Cảnh báo
-        </a>
-
-    </nav>
-
-
-    <div class="sidebar-bottom">
-
-        <div class="user-info">
-
-            <div class="avatar">
-                A
-            </div>
-
-            <div>
-                <strong>
-                    Administrator
-                </strong>
-
-                <span>
-                    Quản trị viên
-                </span>
-            </div>
-
-        </div>
-
-
-        <a
-            class="logout"
-            href="/logout"
-        >
-            Đăng xuất
-        </a>
-
-    </div>
-
-</aside>
-
+{% set active_page = 'drivers' %}
+{% include '_sidebar.html' %}
 
 <!-- =========================================================
      MAIN CONTENT
@@ -345,6 +278,10 @@
 
 <script
     src="{{ url_for('static', filename='js/drivers.js') }}"
+></script>
+
+<script
+    src="{{ url_for('static', filename='js/logout.js') }}"
 ></script>
 
 </body>

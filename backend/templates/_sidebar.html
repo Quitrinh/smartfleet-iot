@@ -1,0 +1,155 @@
+<header class="sf-mobile-bar">
+    <a class="sf-mobile-brand" href="/dashboard">
+        <span class="sf-mobile-brand-icon">
+            <i class="fa-solid fa-truck-fast"></i>
+        </span>
+        <span>SmartFleet</span>
+    </a>
+
+    <button
+        id="sfMenuToggle"
+        class="sf-menu-toggle"
+        type="button"
+        aria-label="Mở menu điều hướng"
+        aria-expanded="false"
+    >
+        <i class="fa-solid fa-bars"></i>
+    </button>
+</header>
+
+<div id="sfSidebarBackdrop" class="sf-sidebar-backdrop"></div>
+
+<aside id="sfSidebar" class="sidebar">
+    <a class="sf-brand" href="/dashboard">
+        <div class="sf-brand-icon">
+            <i class="fa-solid fa-truck-fast"></i>
+        </div>
+        <div class="sf-brand-text">
+            <h1>SmartFleet</h1>
+            <span>Fleet Management</span>
+        </div>
+    </a>
+
+    <nav class="sf-nav">
+        <span class="sf-nav-label">Quản lý</span>
+
+        <a
+            href="/dashboard"
+            class="sf-nav-link{% if active_page == 'dashboard' %} active{% endif %}"
+        >
+            <i class="fa-solid fa-chart-pie"></i>
+            <span>Tổng quan</span>
+        </a>
+
+        <a
+            href="/vehicles"
+            class="sf-nav-link{% if active_page == 'vehicles' %} active{% endif %}"
+        >
+            <i class="fa-solid fa-truck"></i>
+            <span>Phương tiện</span>
+        </a>
+
+        <a
+            href="/drivers"
+            class="sf-nav-link{% if active_page == 'drivers' %} active{% endif %}"
+        >
+            <i class="fa-solid fa-id-card"></i>
+            <span>Tài xế</span>
+        </a>
+
+        <a
+            href="/trips"
+            class="sf-nav-link{% if active_page == 'trips' %} active{% endif %}"
+        >
+            <i class="fa-solid fa-route"></i>
+            <span>Chuyến đi</span>
+        </a>
+
+        <span class="sf-nav-label">Giám sát Live</span>
+
+        <a
+            href="/tracking"
+            class="sf-nav-link{% if active_page == 'tracking' %} active{% endif %}"
+        >
+            <i class="fa-solid fa-location-dot"></i>
+            <span>Theo dõi GPS</span>
+        </a>
+
+        <a
+            href="/camera/{{ device_id if device_id is defined and device_id else 'TRUCK_001' }}"
+            class="sf-nav-link{% if active_page == 'camera' %} active{% endif %}"
+        >
+            <i class="fa-solid fa-video"></i>
+            <span>Camera cabin</span>
+        </a>
+    </nav>
+
+    <div class="sf-sidebar-footer">
+        <div class="sf-cloud-card">
+            {% if active_page == 'dashboard' %}
+                <span id="sidebarSystemDot" class="system-dot"></span>
+                <div class="sf-cloud-meta">
+                    <strong id="sidebarSystemStatus">Đang kiểm tra</strong>
+                    <small>Azure Cloud</small>
+                </div>
+            {% elif active_page == 'tracking' %}
+                <span id="serverStatusDot" class="status-dot"></span>
+                <div class="sf-cloud-meta">
+                    <strong id="serverStatusText">Đang kiểm tra...</strong>
+                    <small>Azure Cloud</small>
+                </div>
+            {% else %}
+                <span class="sf-status-dot online"></span>
+                <div class="sf-cloud-meta">
+                    <strong>Kết nối sẵn sàng</strong>
+                    <small>Azure Cloud</small>
+                </div>
+            {% endif %}
+        </div>
+
+        <div class="sf-device-chip">
+            <span><i class="fa-solid fa-microchip"></i> Thiết bị</span>
+            <strong>{{ device_id if device_id is defined and device_id else 'TRUCK_001' }}</strong>
+        </div>
+
+        <div class="sf-user-row">
+            <div class="sf-avatar">A</div>
+            <div class="sf-user-info">
+                <strong>Administrator</strong>
+                <span>Quản trị viên</span>
+            </div>
+        </div>
+
+        <button
+            id="logoutButton"
+            class="sf-logout-btn"
+            type="button"
+        >
+            <i class="fa-solid fa-right-from-bracket"></i>
+            <span>Đăng xuất</span>
+        </button>
+    </div>
+</aside>
+
+<script>
+(function () {
+    const toggle = document.getElementById("sfMenuToggle");
+    const sidebar = document.getElementById("sfSidebar");
+    const backdrop = document.getElementById("sfSidebarBackdrop");
+    if (!toggle || !sidebar || !backdrop) return;
+
+    function setOpen(open) {
+        sidebar.classList.toggle("open", open);
+        backdrop.classList.toggle("open", open);
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    }
+
+    toggle.addEventListener("click", function () {
+        setOpen(!sidebar.classList.contains("open"));
+    });
+
+    backdrop.addEventListener("click", function () {
+        setOpen(false);
+    });
+})();
+</script>

@@ -59,6 +59,11 @@
     <!-- ===================================================== -->
 
     <link
+        rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+    >
+
+    <link
 
         rel="stylesheet"
 
@@ -66,239 +71,16 @@
 
     >
 
+    <link
+        rel="stylesheet"
+        href="{{ url_for('static', filename='css/smartfleet-theme.css') }}"
+    >
+
 </head>
 
 <body>
-<!-- ========================================================= --><!-- SIDEBAR --><!-- ========================================================= -->
-<aside class="sidebar">
-
-    <!-- BRAND -->
-
-    <div class="sidebar-brand">
-
-        <div class="brand-icon">
-
-            <i class="fa-solid fa-truck-fast"></i>
-
-        </div>
-
-        <div class="brand-text">
-
-            <h1>SmartFleet</h1>
-
-            <span>Fleet Management</span>
-
-        </div>
-
-    </div>
-
-    <!-- NAVIGATION -->
-
-    <nav class="sidebar-nav">
-
-        <span class="nav-section-title">
-
-            QUẢN LÝ
-
-        </span>
-
-        <a
-
-            href="/dashboard"
-
-            class="nav-item active"
-
-        >
-
-            <i class="fa-solid fa-chart-pie"></i>
-
-            <span>
-
-                Tổng quan
-
-            </span>
-
-        </a>
-
-        <a
-
-            href="/vehicles"
-
-            class="nav-item"
-
-        >
-
-            <i class="fa-solid fa-truck"></i>
-
-            <span>
-
-                Phương tiện
-
-            </span>
-
-        </a>
-
-        <a
-
-            href="/drivers"
-
-            class="nav-item"
-
-        >
-
-            <i class="fa-solid fa-id-card"></i>
-
-            <span>
-
-                Tài xế
-
-            </span>
-
-        </a>
-
-        <a
-
-            href="/trips"
-
-            class="nav-item"
-
-        >
-
-            <i class="fa-solid fa-route"></i>
-
-            <span>
-
-                Chuyến đi
-
-            </span>
-
-        </a>
-
-        <span class="nav-section-title nav-section-second">
-
-            HỆ THỐNG
-
-        </span>
-
-        <a
-
-            href="/tracking"
-
-            class="nav-item"
-
-        >
-
-            <i class="fa-solid fa-location-dot"></i>
-
-            <span>
-
-                Theo dõi GPS
-
-            </span>
-
-        </a>
-
-        <a
-
-            href="#activity"
-
-            class="nav-item"
-
-        >
-
-            <i class="fa-solid fa-clock-rotate-left"></i>
-
-            <span>
-
-                Nhật ký hoạt động
-
-            </span>
-
-        </a>
-
-    </nav>
-
-    <!-- ===================================================== -->
-
-    <!-- SIDEBAR BOTTOM -->
-
-    <!-- ===================================================== -->
-
-    <div class="sidebar-bottom">
-
-        <!-- AZURE CONNECTION STATUS -->
-
-        <div class="sidebar-system-status">
-
-            <span id="sidebarSystemDot" class="system-dot"></span>
-
-            <div>
-
-                <strong id="sidebarSystemStatus">
-
-                    Đang kiểm tra
-
-                </strong>
-
-                <small>
-
-                    Azure Cloud
-
-                </small>
-
-            </div>
-
-        </div>
-
-        <!-- DEVICE -->
-
-        <div class="sidebar-device">
-
-            <i class="fa-solid fa-microchip"></i>
-
-            <div>
-
-                <span>
-
-                    Thiết bị
-
-                </span>
-
-                <strong>
-
-                    TRUCK_001
-
-                </strong>
-
-            </div>
-
-        </div>
-
-        <!-- LOGOUT -->
-
-        <button
-
-            id="logoutButton"
-
-            class="logout-button"
-
-            type="button"
-
-        >
-
-            <i class="fa-solid fa-right-from-bracket"></i>
-
-            <span>
-
-                Đăng xuất
-
-            </span>
-
-        </button>
-
-    </div>
-
-</aside>
+{% set active_page = 'dashboard' %}
+{% include '_sidebar.html' %}
 <!-- ========================================================= --><!-- MAIN CONTENT --><!-- ========================================================= -->
 <main class="main-content">
 

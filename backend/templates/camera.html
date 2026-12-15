@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Camera Cabin - {{ device_id }} | SmartFleet</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/smartfleet-theme.css') }}">
+
+    <style>
+        .cam-header-actions {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .device-pill {
+            display: inline-flex;
+            gap: 8px;
+            align-items: center;
+            background: #ffffff;
+            border: 1px solid var(--sf-border);
+            padding: 8px 14px;
+            border-radius: 999px;
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--sf-text);
+            box-shadow: var(--sf-shadow);
+        }
+
+        .dot {
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            background: #94a3b8;
+        }
+
+        .dot.live {
+            background: var(--sf-success);
+            box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.14);
+        }
+
+        .cam-grid {
+            display: grid;
+            grid-template-columns: minmax(0, 1.7fr) minmax(290px, 0.85fr);
+            gap: 20px;
+            align-items: start;
+        }
+
+        .cam-card {
+            background: var(--sf-surface);
+            border: 1px solid var(--sf-border);
+            border-radius: var(--sf-radius);
+            box-shadow: var(--sf-shadow);
+            overflow: hidden;
+        }
+
+        .cam-card-head {
+            padding: 16px 20px;
+            border-bottom: 1px solid var(--sf-border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .cam-card-title {
+            font-size: 15px;
+            font-weight: 700;
+            color: var(--sf-text);
+        }
+
+        .live-badge {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 12px;
+            font-weight: 700;
+            color: #64748b;
+            background: #f8fafc;
+            border: 1px solid var(--sf-border);
+            padding: 6px 12px;
+            border-radius: 999px;
+        }
+
+        .camera-wrap {
+            position: relative;
+            background: #0b0f14;
+            min-height: 420px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        #cam {
+            display: none;
+            width: 100%;
+            height: auto;
+            max-height: 620px;
+            object-fit: contain;
+            image-rendering: auto;
+        }
+
+        #empty {
+            color: #94a3b8;
+            text-align: center;
+            padding: 48px 24px;
+            max-width: 480px;
+            line-height: 1.6;
+            font-size: 14px;
+        }
+
+        #empty strong {
+            display: block;
+            color: #f1f5f9;
+            font-size: 17px;
+            margin-bottom: 8px;
+        }
+
+        .camera-footer {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            padding: 14px 18px;
+            background: #ffffff;
+            border-top: 1px solid var(--sf-border);
+        }
+
+        .metric {
+            font-size: 12.5px;
+            color: var(--sf-text-secondary);
+            background: #f8fafc;
+            border: 1px solid var(--sf-border);
+            border-radius: 9px;
+            padding: 7px 11px;
+        }
+
+        .metric b {
+            color: var(--sf-text);
+        }
+
+        .cam-side {
+            display: grid;
+            gap: 18px;
+        }
+
+        .cam-info {
+            padding: 20px;
+        }
+
+        .cam-info h2 {
+            font-size: 15px;
+            font-weight: 700;
+            margin: 0 0 12px;
+            color: var(--sf-text);
+        }
+
+        .cam-row {
+            display: flex;
+            justify-content: space-between;
+            gap: 16px;
+            padding: 10px 0;
+            border-bottom: 1px solid var(--sf-border-soft);
+            font-size: 13px;
+        }
+
+        .cam-row:last-child {
+            border-bottom: 0;
+            padding-bottom: 0;
+        }
+
+        .cam-row .label {
+            color: var(--sf-text-muted);
+        }
+
+        .cam-row .value {
+            font-weight: 700;
+            text-align: right;
+            word-break: break-word;
+            color: var(--sf-text);
+        }
+
+        .status-box {
+            padding: 18px 20px;
+            display: flex;
+            gap: 12px;
+            align-items: flex-start;
+        }
+
+        .status-icon {
+            width: 38px;
+            height: 38px;
+            border-radius: 10px;
+            background: var(--sf-success-soft);
+            display: grid;
+            place-items: center;
+            color: var(--sf-success);
+            font-weight: 900;
+            flex-shrink: 0;
+        }
+
+        .status-copy strong {
+            font-size: 14px;
+            color: var(--sf-text);
+        }
+
+        .status-copy p {
+            margin: 4px 0 0;
+            color: var(--sf-text-muted);
+            font-size: 12.5px;
+            line-height: 1.5;
+        }
+
+        .history-card {
+            margin-top: 22px;
+        }
+
+        .tabs {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .tab {
+            border: 1px solid var(--sf-border);
+            background: #f8fafc;
+            color: var(--sf-text-secondary);
+            padding: 7px 13px;
+            border-radius: 999px;
+            font-size: 12.5px;
+            font-weight: 600;
+            cursor: pointer;
+            font-family: inherit;
+        }
+
+        .tab.active {
+            background: var(--sf-sidebar);
+            color: #ffffff;
+            border-color: var(--sf-sidebar);
+        }
+
+        .gallery {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+            gap: 16px;
+            padding: 20px;
+        }
+
+        .snap {
+            border: 1px solid var(--sf-border);
+            border-radius: 12px;
+            overflow: hidden;
+            background: #ffffff;
+            text-decoration: none;
+            color: inherit;
+            display: block;
+            transition: transform 0.15s ease, box-shadow 0.15s ease;
+        }
+
+        .snap:hover {
+            transform: translateY(-2px);
+            box-shadow: var(--sf-shadow-hover);
+        }
+
+        .snap.alert {
+            border-color: #fca5a5;
+            background: #fffafa;
+        }
+
+        .snap img {
+            width: 100%;
+            height: 156px;
+            object-fit: cover;
+            background: #0b0f14;
+            display: block;
+        }
+
+        .snap-meta {
+            padding: 12px;
+            font-size: 12px;
+        }
+
+        .tag {
+            display: inline-block;
+            padding: 3px 9px;
+            border-radius: 999px;
+            font-size: 10.5px;
+            font-weight: 700;
+            margin-bottom: 6px;
+        }
+
+        .tag.alert {
+            background: #fee2e2;
+            color: #b91c1c;
+        }
+
+        .tag.manual {
+            background: #dbeafe;
+            color: #1d4ed8;
+        }
+
+        .tech {
+            margin-top: 20px;
+            padding: 14px 18px;
+            border: 1px dashed #cbd5e1;
+            border-radius: 12px;
+            color: var(--sf-text-muted);
+            font-size: 12.5px;
+            background: #ffffff;
+        }
+
+        .tech b {
+            color: var(--sf-text);
+        }
+
+        @media (max-width: 1050px) {
+            .cam-grid {
+                grid-template-columns: 1fr;
+            }
+            .camera-wrap {
+                min-height: 280px;
+            }
+        }
+    </style>
+</head>
+<body>
+
+{% set active_page = 'camera' %}
+{% include '_sidebar.html' %}
+
+<main class="main-content">
+    <header class="page-header">
+        <div>
+            <p class="page-eyebrow">Event-Driven Drowsiness &amp; On-Demand Camera</p>
+            <h1>Giám sát Cabin Tài Xế</h1>
+            <p>Chỉ gửi ảnh khi phát hiện buồn ngủ (16+ FPS tại cabin) hoặc khi Admin yêu cầu chụp tức thời.</p>
+        </div>
+
+        <div class="cam-header-actions">
+            <div class="device-pill">
+                <span id="topDot" class="dot"></span>
+                <span>{{ device_id }}</span>
+            </div>
+
+            <button id="requestCaptureBtn" class="btn-capture" type="button">
+                <i class="fa-solid fa-camera"></i>
+                <span>Yêu cầu chụp ảnh tài xế ngay</span>
+            </button>
+        </div>
+    </header>
+
+    <section class="cam-grid">
+        <article class="cam-card">
+            <div class="cam-card-head">
+                <div class="cam-card-title">Ảnh mới nhất từ cabin</div>
+                <div id="liveBadge" class="live-badge">
+                    <span id="badgeDot" class="dot"></span>
+                    <span id="badgeText">STANDBY</span>
+                </div>
+            </div>
+
+            <div class="camera-wrap">
+                <div id="empty">
+                    <strong>Chế độ tiết kiệm 4G (Event-Driven)</strong>
+                    Ảnh sẽ tự động hiện khi phát hiện tài xế buồn ngủ hoặc khi bạn bấm nút "Yêu cầu chụp ảnh tài xế ngay".
+                </div>
+                <img id="cam" alt="Latest SmartFleet camera frame">
+            </div>
+
+            <div class="camera-footer">
+                <div class="metric">Trạng thái: <b id="mStatus">Standby</b></div>
+                <div class="metric">Cập nhật: <b id="mUpdated">--</b></div>
+                <div class="metric">Face AI: <b id="mFace">--</b></div>
+                <div class="metric">PERCLOS: <b id="mPerclos">0.0%</b></div>
+                <div class="metric">Nhắm mắt: <b id="mEyeMs">0 ms</b></div>
+                <div class="metric">Dung lượng: <b id="mSize">--</b></div>
+            </div>
+        </article>
+
+        <aside class="cam-side">
+            <div class="cam-card cam-info">
+                <h2>Thông tin chuyến &amp; AI</h2>
+                <div class="cam-row"><span class="label">Device</span><span class="value">{{ device_id }}</span></div>
+                <div class="cam-row"><span class="label">Trip ID</span><span id="tripId" class="value">--</span></div>
+                <div class="cam-row"><span class="label">AI Core 1</span><span class="value">esp-dl 5-Landmark + Iris-Sclera</span></div>
+                <div class="cam-row"><span class="label">Chế độ gửi ảnh</span><span class="value">Buồn ngủ &amp; Admin yêu cầu</span></div>
+                <div class="cam-row"><span class="label">Tổng ảnh đã lưu</span><span id="savedCount" class="value">0</span></div>
+            </div>
+
+            <div class="cam-card status-box">
+                <div class="status-icon"><i class="fa-solid fa-shield-halved"></i></div>
+                <div class="status-copy">
+                    <strong id="connectionTitle">Event-Driven Standby</strong>
+                    <p id="connectionText">ESP32 đang giám sát buồn ngủ tại cabin và chờ lệnh chụp từ Admin.</p>
+                </div>
+            </div>
+
+            <div id="alertCard" class="cam-card" style="display:none;border-color:#fecaca">
+                <div class="cam-card-head" style="background:#fef2f2;border-color:#fecaca">
+                    <div class="cam-card-title" style="color:#b91c1c">Cảnh báo buồn ngủ gần nhất</div>
+                    <span id="alertAge" style="font-size:12px;font-weight:700;color:#dc2626">--</span>
+                </div>
+                <div style="background:#0b0f14;padding:8px">
+                    <img id="alertImg" alt="Latest drowsiness alert snapshot" style="width:100%;height:auto;border-radius:8px;display:block">
+                </div>
+            </div>
+        </aside>
+    </section>
+
+    <section class="cam-card history-card">
+        <div class="cam-card-head">
+            <div class="cam-card-title">Kho ảnh đã lưu (Phát hiện buồn ngủ &amp; Theo yêu cầu Admin)</div>
+            <div class="tabs">
+                <button class="tab active" data-filter="ALL" type="button">Tất cả</button>
+                <button class="tab" data-filter="DROWSINESS_ALERT" type="button">Phát hiện buồn ngủ</button>
+                <button class="tab" data-filter="ADMIN_REQUEST" type="button">Theo yêu cầu Admin</button>
+            </div>
+        </div>
+        <div id="gallery" class="gallery">
+            <div style="color:#64748b;font-size:13px">Chưa có ảnh lưu trữ nào.</div>
+        </div>
+    </section>
+
+    <div class="tech">
+        <b>Kiến trúc Event-Driven:</b> Core 1 chạy AI phát hiện buồn ngủ tức thì tại cabin (hú còi + chớp LED) · Core 0 truyền GPS 20Hz + A7680C 115200 baud gửi ảnh sự kiện hoặc ảnh theo yêu cầu Admin.
+    </div>
+</main>
+
+<script>
+const DEVICE = {{ device_id | tojson }};
+const cam = document.getElementById('cam'), empty = document.getElementById('empty');
+const topDot = document.getElementById('topDot'), badgeDot = document.getElementById('badgeDot');
+const badge = document.getElementById('liveBadge'), badgeText = document.getElementById('badgeText');
+const alertCard = document.getElementById('alertCard'), alertImg = document.getElementById('alertImg'), alertAge = document.getElementById('alertAge');
+const gallery = document.getElementById('gallery'), savedCount = document.getElementById('savedCount');
+const reqBtn = document.getElementById('requestCaptureBtn');
+let lastCaptured = null, lastAlertCaptured = null, lastHistoryCount = -1, allSnapshots = [], currentFilter = 'ALL', waitingSnap = false;
+
+function ageText(iso) {
+    if (!iso) return 'available';
+    const ms = Date.now() - new Date(iso).getTime();
+    if (!Number.isFinite(ms)) return 'available';
+    const s = Math.max(0, Math.floor(ms / 1000));
+    if (s < 2) return 'vừa xong';
+    if (s < 60) return s + 's trước';
+    if (s < 3600) return Math.floor(s / 60) + 'p trước';
+    return Math.floor(s / 3600) + 'h trước';
+}
+
+function fmtTime(iso) {
+    if (!iso) return '--';
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? iso : d.toLocaleTimeString('vi-VN') + ' ' + d.toLocaleDateString('vi-VN');
+}
+
+function setBadgeState(mode, isPending) {
+    topDot.classList.toggle('live', mode === 'ACTIVE');
+    badgeDot.classList.toggle('live', mode === 'ACTIVE');
+    if (isPending) {
+        badgeText.textContent = 'CAPTURING...';
+        badge.style.color = '#b45309';
+        badge.style.background = '#fffbeb';
+        badge.style.borderColor = '#fde68a';
+        document.getElementById('mStatus').textContent = 'Đang chờ chụp...';
+        document.getElementById('connectionTitle').textContent = 'Đang gửi lệnh chụp xuống xe';
+        document.getElementById('connectionText').textContent = 'Đang chờ ESP32 chụp ảnh hiện tại và tải lên (3-8s)...';
+    } else if (mode === 'ACTIVE') {
+        badgeText.textContent = 'READY';
+        badge.style.color = '#16a34a';
+        badge.style.background = '#f0fdf4';
+        badge.style.borderColor = '#bbf7d0';
+        document.getElementById('mStatus').textContent = 'Đã nhận ảnh';
+        document.getElementById('connectionTitle').textContent = 'Event-Driven Active';
+        document.getElementById('connectionText').textContent = 'Đã nhận ảnh từ ' + DEVICE + '. Cabin vẫn đang chạy AI chống buồn ngủ.';
+    } else {
+        badgeText.textContent = 'STANDBY';
+        badge.style.color = '#64748b';
+        badge.style.background = '#f8fafc';
+        badge.style.borderColor = '#e2e8f0';
+        document.getElementById('mStatus').textContent = 'Standby';
+        document.getElementById('connectionTitle').textContent = 'Event-Driven Standby';
+        document.getElementById('connectionText').textContent = 'ESP32 đang giám sát buồn ngủ tại cabin và chờ lệnh chụp từ Admin.';
+    }
+}
+
+function setBtnPending(pending) {
+    waitingSnap = pending;
+    reqBtn.disabled = pending;
+    reqBtn.innerHTML = pending
+        ? '<i class="fa-solid fa-spinner fa-spin"></i><span>Đang chờ ESP32 chụp ảnh (3-8s)...</span>'
+        : '<i class="fa-solid fa-camera"></i><span>Yêu cầu chụp ảnh tài xế ngay</span>';
+}
+
+function renderGallery() {
+    const list = currentFilter === 'ALL'
+        ? allSnapshots
+        : allSnapshots.filter(x => x.kind === currentFilter || (currentFilter === 'ADMIN_REQUEST' && x.kind === 'MANUAL'));
+    if (!list.length) {
+        gallery.innerHTML = '<div style="color:#64748b;font-size:13px">Chưa có ảnh nào trong mục này.</div>';
+        return;
+    }
+    gallery.innerHTML = list.map(it => {
+        const isA = it.kind === 'DROWSINESS_ALERT';
+        const cls = isA ? 'alert' : 'manual';
+        const label = isA ? 'PHÁT HIỆN BUỒN NGỦ' : 'THEO YÊU CẦU ADMIN';
+        return `<a class="snap ${isA ? 'alert' : ''}" href="${it.image_url}" target="_blank" rel="noopener">
+            <img src="${it.image_url}" loading="lazy" alt="${label}">
+            <div class="snap-meta">
+                <span class="tag ${cls}">${label}</span>
+                <div style="font-weight:700;margin-bottom:3px">${fmtTime(it.captured_at)}</div>
+                <div style="color:#64748b">Trip #${it.trip_id || '--'} · P:${it.perclos ?? 0}% · ${Math.round((it.size_bytes || 0) / 1024 * 10) / 10}KB</div>
+            </div>
+        </a>`;
+    }).join('');
+}
+
+async function loadHistory() {
+    try {
+        const r = await fetch('/api/camera/history/' + encodeURIComponent(DEVICE) + '?t=' + Date.now(), { cache: 'no-store' });
+        const d = await r.json();
+        if (d.status === 'ok') {
+            allSnapshots = d.snapshots || [];
+            savedCount.textContent = allSnapshots.length;
+            renderGallery();
+        }
+    } catch (e) {}
+}
+
+document.querySelectorAll('.tab').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentFilter = btn.dataset.filter;
+    renderGallery();
+}));
+
+reqBtn.addEventListener('click', async () => {
+    setBtnPending(true);
+    setBadgeState(lastCaptured ? 'ACTIVE' : 'STANDBY', true);
+    try {
+        await fetch('/api/camera/request/' + encodeURIComponent(DEVICE), { method: 'POST' });
+    } catch (e) {
+        setBtnPending(false);
+    }
+});
+
+async function refresh() {
+    const t = Date.now();
+    try {
+        const r = await fetch('/api/camera/status/' + encodeURIComponent(DEVICE) + '?t=' + t, { cache: 'no-store' });
+        const d = await r.json();
+        const isPending = Boolean(d.capture_requested);
+        setBtnPending(isPending);
+        if (d.found) {
+            setBadgeState('ACTIVE', isPending);
+            document.getElementById('tripId').textContent = d.trip_id ?? '--';
+            document.getElementById('mSize').textContent = d.size_bytes ? Math.round(d.size_bytes / 1024 * 10) / 10 + ' KB' : '--';
+            document.getElementById('mUpdated').textContent = ageText(d.captured_at);
+            const faceEl = document.getElementById('mFace');
+            faceEl.textContent = d.face_detected ? 'Có mặt' : 'Không thấy mặt';
+            faceEl.style.color = d.face_detected ? '#16a34a' : '#64748b';
+            document.getElementById('mPerclos').textContent = (d.perclos ?? 0).toFixed(1) + '%';
+            document.getElementById('mEyeMs').textContent = (d.eye_ms ?? 0) + ' ms';
+            if (d.captured_at !== lastCaptured) {
+                lastCaptured = d.captured_at;
+                const preload = new Image();
+                preload.onload = () => {
+                    cam.src = preload.src;
+                    cam.style.display = 'block';
+                    empty.style.display = 'none';
+                };
+                preload.src = '/api/camera/latest/' + encodeURIComponent(DEVICE) + '?t=' + t;
+            }
+        } else {
+            setBadgeState('STANDBY', isPending);
+            cam.style.display = 'none';
+            empty.style.display = 'block';
+        }
+        if (d.alert_found) {
+            alertCard.style.display = 'block';
+            alertAge.textContent = ageText(d.alert_captured_at);
+            if (d.alert_captured_at !== lastAlertCaptured) {
+                lastAlertCaptured = d.alert_captured_at;
+                alertImg.src = '/api/camera/alert/' + encodeURIComponent(DEVICE) + '?t=' + t;
+            }
+        }
+        if (typeof d.history_count === 'number' && d.history_count !== lastHistoryCount) {
+            lastHistoryCount = d.history_count;
+            loadHistory();
+        }
+    } catch (e) {
+        document.getElementById('mStatus').textContent = 'Unavailable';
+    }
+    setTimeout(refresh, 1000);
+}
+
+cam.onerror = () => { cam.style.display = 'none'; empty.style.display = 'block'; };
+cam.onload = () => { cam.style.display = 'block'; empty.style.display = 'none'; };
+loadHistory();
+refresh();
+</script>
+<script src="{{ url_for('static', filename='js/logout.js') }}"></script>
+</body>
+</html>

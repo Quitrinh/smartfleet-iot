@@ -18,10 +18,22 @@
         href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     >
 
+    <!-- Inter Font -->
+    <link
+        rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+    >
+
     <!-- Tracking CSS -->
     <link
         rel="stylesheet"
         href="{{ url_for('static', filename='css/tracking.css') }}"
+    >
+
+    <!-- Unified Theme CSS -->
+    <link
+        rel="stylesheet"
+        href="{{ url_for('static', filename='css/smartfleet-theme.css') }}"
     >
 </head>
 
@@ -29,74 +41,8 @@
 
 <div class="app-layout">
 
-    <!-- =====================================================
-         SIDEBAR
-    ====================================================== -->
-    <aside class="sidebar">
-
-        <div class="brand">
-            <div class="brand-icon">
-                <i class="fa-solid fa-truck-fast"></i>
-            </div>
-
-            <div>
-                <h1>SmartFleet</h1>
-                <span>Admin System</span>
-            </div>
-        </div>
-
-
-        <nav class="sidebar-nav">
-
-            <a href="/dashboard" class="nav-item">
-                <i class="fa-solid fa-chart-line"></i>
-                <span>Tổng quan</span>
-            </a>
-
-            <a href="/drivers" class="nav-item">
-                <i class="fa-solid fa-id-card"></i>
-                <span>Tài xế</span>
-            </a>
-
-            <a href="/vehicles" class="nav-item">
-                <i class="fa-solid fa-truck"></i>
-                <span>Phương tiện</span>
-            </a>
-
-            <a href="/trips" class="nav-item">
-                <i class="fa-solid fa-route"></i>
-                <span>Chuyến đi</span>
-            </a>
-
-            <a href="/tracking" class="nav-item active">
-                <i class="fa-solid fa-location-dot"></i>
-                <span>Theo dõi GPS</span>
-            </a>
-
-        </nav>
-
-
-        <div class="sidebar-footer">
-
-            <div class="server-status">
-                <span
-                    class="status-dot"
-                    id="serverStatusDot">
-                </span>
-
-                <div>
-                    <strong id="serverStatusText">
-                        Đang kiểm tra...
-                    </strong>
-
-                    <span>Azure Cloud</span>
-                </div>
-            </div>
-
-        </div>
-
-    </aside>
-
+    {% set active_page = 'tracking' %}
+    {% include '_sidebar.html' %}
 
     <!-- =====================================================
          MAIN
@@ -598,6 +544,11 @@
 <!-- Tracking JS -->
 <script
     src="{{ url_for('static', filename='js/tracking.js') }}">
+</script>
+
+<!-- Logout JS -->
+<script
+    src="{{ url_for('static', filename='js/logout.js') }}">
 </script>
 
 </body>

@@ -59,13 +59,20 @@ static inline uint8_t pixelLuma(const uint8_t *rgb, int width, int x, int y)
     return (uint8_t)((77U * r + 150U * g + 29U * b) >> 8);
 }
 
+static inline float clamp01(float v)
+{
+    if (v < 0.0f) return 0.0f;
+    if (v > 1.0f) return 1.0f;
+    return v;
+}
+
 // ============================================================
-// ĐO ĐỘ MỞ 1 BÊN MẮT TRÊN ẢNH ĐỘ SÁNG CHUẨN HÓA (NGÀY & ĐÊM IR)
+// ĐO ĐỘ MỞ MẮT BẰNG PHÂN TÍCH MỐNG MẮT - LÒNG TRẮNG (IRIS-SCLERA APERTURE)
 //
-// Khi mắt mở: tròng đen/con ngươi tạo tương phản cục bộ cao so với
-// lòng trắng/mí mắt và trải rộng trên nhiều hàng dọc.
-// Khi mắt nhắm: vùng mắt trở thành bề mặt da đồng nhất, chỉ còn 1 đường
-// mảnh ngang của lông mi -> độ trải dọc vùng tối & tương phản sụt mạnh.
+// Khi mắt mở: vùng giữa (mống mắt/đồng tử) tối sâu hơn rõ rệt so với
+// hai bên lòng trắng (flanks) và bờ mí trên/dưới, đồng thời độ cao
+// vùng tối ở 1/3 giữa chiếm tỷ lệ lớn trên chiều cao ROI.
+// Khi mắt nhắm: bề mặt da mí mắt đồng nhất, tương phản mống mắt biến mất.
 // ============================================================
 
 static float computeSingleEyeOpenScore(
@@ -78,77 +85,96 @@ static float computeSingleEyeOpenScore(
     int halfH
 )
 {
-    const int x0 = clampInt(cx - halfW, 1, imgW - 2);
-    const int x1 = clampInt(cx + halfW, 1, imgW - 2);
-    const int y0 = clampInt(cy - halfH, 1, imgH - 2);
-    const int y1 = clampInt(cy + halfH, 1, imgH - 2);
+    const int x0 = clampInt(cx - halfW, 0, imgW - 1);
+    const int x1 = clampInt(cx + halfW, 0, imgW - 1);
+    const int y0 = clampInt(cy - halfH, 0, imgH - 1);
+    const int y1 = clampInt(cy + halfH, 0, imgH - 1);
 
     const int w = x1 - x0 + 1;
     const int h = y1 - y0 + 1;
-    if (w < 6 || h < 5)
+    if (w < 6 || h < 4)
     {
         return 0.5f;
     }
 
-    uint32_t sumY = 0;
     uint8_t minY = 255;
     uint8_t maxY = 0;
-    uint32_t count = 0;
 
     for (int y = y0; y <= y1; y++)
     {
         for (int x = x0; x <= x1; x++)
         {
-            uint8_t luma = pixelLuma(rgb, imgW, x, y);
-            sumY += luma;
+            const uint8_t luma = pixelLuma(rgb, imgW, x, y);
             if (luma < minY) minY = luma;
             if (luma > maxY) maxY = luma;
-            count++;
         }
     }
 
-    if (count == 0)
+    const int range = (int)maxY - (int)minY;
+    if (range < 8)
+    {
+        return 0.0f;
+    }
+
+    const int c0 = x0 + (w / 3);
+    const int c1 = x0 + ((2 * w) / 3) - 1;
+    const int centerCols = (c1 - c0 + 1);
+    if (centerCols <= 0)
     {
         return 0.5f;
     }
 
-    const float meanY = (float)sumY / (float)count;
-    const float normDenom = (meanY > 28.0f) ? meanY : 28.0f;
+    uint32_t centerSum = 0;
+    uint32_t centerCnt = 0;
+    uint32_t flankSum = 0;
+    uint32_t flankCnt = 0;
+    uint32_t borderSum = 0;
+    uint32_t borderCnt = 0;
 
-    // Ngưỡng điểm tối đại diện cho con ngươi/tròng mắt so với nền da xung quanh
-    const float darkThresh = meanY * 0.74f;
-    int activeDarkRows = 0;
-    uint32_t vertGradSum = 0;
+    const float darkLimit = (float)minY + 0.42f * (float)range;
+    int darkCenterRows = 0;
 
     for (int y = y0; y <= y1; y++)
     {
-        int darkPixelsInRow = 0;
+        uint32_t rowCenterSum = 0;
         for (int x = x0; x <= x1; x++)
         {
-            uint8_t c = pixelLuma(rgb, imgW, x, y);
-            uint8_t up = pixelLuma(rgb, imgW, x, y - 1);
-            uint8_t dn = pixelLuma(rgb, imgW, x, y + 1);
-            vertGradSum += (uint32_t)abs((int)dn - (int)up);
-
-            if ((float)c < darkThresh)
+            const uint8_t luma = pixelLuma(rgb, imgW, x, y);
+            if (x >= c0 && x <= c1)
             {
-                darkPixelsInRow++;
+                centerSum += luma;
+                centerCnt++;
+                rowCenterSum += luma;
+            }
+            else
+            {
+                flankSum += luma;
+                flankCnt++;
+            }
+
+            if (y == y0 || y == y1)
+            {
+                borderSum += luma;
+                borderCnt++;
             }
         }
 
-        // Hàng có ít nhất 18% bề ngang là vùng tối con ngươi
-        if (darkPixelsInRow * 100 >= w * 18)
+        const float rowCenterMean = (float)rowCenterSum / (float)centerCols;
+        if (rowCenterMean < darkLimit)
         {
-            activeDarkRows++;
+            darkCenterRows++;
         }
     }
 
-    const float verticalSpread = (float)activeDarkRows / (float)h;
-    const float contrastRatio = (float)(maxY - minY) / normDenom;
-    const float gradNorm = ((float)vertGradSum / (float)count) / normDenom;
+    const float centerMean = (centerCnt > 0) ? ((float)centerSum / (float)centerCnt) : 0.0f;
+    const float flankMean = (flankCnt > 0) ? ((float)flankSum / (float)flankCnt) : centerMean;
+    const float borderMean = (borderCnt > 0) ? ((float)borderSum / (float)borderCnt) : centerMean;
 
-    // Tổ hợp thành chỉ số độ mở mắt ổn định
-    return (0.45f * verticalSpread) + (0.35f * contrastRatio) + (0.50f * gradNorm);
+    const float irisScleraContrast = clamp01(((flankMean - centerMean) / (float)range) * 2.2f);
+    const float centerDepth = clamp01(((borderMean - centerMean) / (float)range) * 1.8f);
+    const float centerDarkHeight = clamp01((float)darkCenterRows / (float)h);
+
+    return (0.45f * centerDarkHeight) + (0.35f * irisScleraContrast) + (0.20f * centerDepth);
 }
 
 // ============================================================
@@ -272,16 +298,19 @@ void taskDrowsiness(void *pv)
 #endif
 
     // Trạng thái theo dõi mắt, ngáp và PERCLOS
-    float openEyeBaseline = 0.62f;
+    float openEyeBaseline = 0.42f;
     bool baselineInitialized = false;
+    bool prevEyesClosed = false;
 
     uint8_t perclosRing[DROWSY_PERCLOS_WINDOW_FRAMES] = {0};
     size_t perclosIdx = 0;
     size_t perclosFilled = 0;
 
     uint32_t eyeClosedAccumMs = 0;
+    uint32_t eyeOpenAccumMs = 0;
     uint8_t consecutiveOpenFrames = 0;
     uint32_t yawnAccumMs = 0;
+    uint32_t noFaceAccumMs = 0;
 
     uint32_t lastFrameTickMs = millis();
     uint32_t lastCloudEventMs = 0;
@@ -301,7 +330,10 @@ void taskDrowsiness(void *pv)
         if (!snap.tripActive || snap.tripId <= 0)
         {
             eyeClosedAccumMs = 0;
+            eyeOpenAccumMs = 0;
+            prevEyesClosed = false;
             yawnAccumMs = 0;
+            noFaceAccumMs = 0;
             perclosFilled = 0;
             perclosIdx = 0;
             updateSharedDrowsyState(false, DROWSY_NONE, 0.0f, 0, false, 0.0f);
@@ -390,8 +422,8 @@ void taskDrowsiness(void *pv)
                 const int rmy = driverFace->keypoint[9];
 
                 const float eyeDist = hypotf((float)(rex - lex), (float)(rey - ley));
-                const int eyeHalfW = clampInt((int)(eyeDist * 0.24f), 6, 24);
-                const int eyeHalfH = clampInt((int)(eyeDist * 0.16f), 4, 16);
+                const int eyeHalfW = clampInt((int)(eyeDist * 0.22f), 5, 22);
+                const int eyeHalfH = clampInt((int)(eyeDist * 0.11f), 3, 12);
 
                 const float leftScore = computeSingleEyeOpenScore(
                     rgb888Buf, fb->width, fb->height, lex, ley, eyeHalfW, eyeHalfH
@@ -407,25 +439,35 @@ void taskDrowsiness(void *pv)
                 const float upperFace = (float)ny - eyeMidY;
                 const float lowerFace = mouthMidY - (float)ny;
                 const bool headDrooping =
-                    (lowerFace > 2.0f) && ((upperFace / lowerFace) > 1.85f);
+                    (lowerFace > 2.0f) && ((upperFace / lowerFace) > 1.55f);
                 (void)nx;
 
-                if (!baselineInitialized && currentEyeScore > 0.38f)
+                if (!baselineInitialized && currentEyeScore > 0.22f && !headDrooping)
                 {
                     openEyeBaseline = currentEyeScore;
                     baselineInitialized = true;
                 }
 
-                // Thích nghi dần đường cơ sở khi mắt đang mở rõ
-                if (currentEyeScore > openEyeBaseline * 0.78f && !headDrooping)
+                // Đường cơ sở chỉ tăng nhanh khi mở mắt rộng, tránh tụt xuống khi đang nhắm mắt
+                if (!headDrooping && currentEyeScore > openEyeBaseline)
                 {
-                    openEyeBaseline = 0.97f * openEyeBaseline + 0.03f * currentEyeScore;
-                    if (openEyeBaseline < 0.42f) openEyeBaseline = 0.42f;
-                    if (openEyeBaseline > 0.95f) openEyeBaseline = 0.95f;
+                    openEyeBaseline = 0.90f * openEyeBaseline + 0.10f * currentEyeScore;
                 }
+                else if (!headDrooping && currentEyeScore > openEyeBaseline * 0.88f)
+                {
+                    openEyeBaseline = 0.99f * openEyeBaseline + 0.01f * currentEyeScore;
+                }
+                if (openEyeBaseline < 0.24f) openEyeBaseline = 0.24f;
+                if (openEyeBaseline > 0.85f) openEyeBaseline = 0.85f;
 
-                const float closeThreshold = openEyeBaseline * 0.65f;
-                eyesClosedThisFrame = (currentEyeScore < closeThreshold) || headDrooping;
+                const float closeThreshold = openEyeBaseline * 0.76f;
+                const float openThreshold = openEyeBaseline * 0.82f;
+                eyesClosedThisFrame =
+                    headDrooping ||
+                    (prevEyesClosed
+                         ? (currentEyeScore < openThreshold)
+                         : (currentEyeScore < closeThreshold));
+                prevEyesClosed = eyesClosedThisFrame;
 
                 // Phát hiện ngáp kéo dài
                 const float yawnRatio = computeMouthYawnRatio(
@@ -439,6 +481,7 @@ void taskDrowsiness(void *pv)
         // Cập nhật bộ tích lũy thời gian nhắm mắt, ngáp và cửa sổ PERCLOS
         if (faceFound)
         {
+            noFaceAccumMs = 0;
             perclosRing[perclosIdx] = eyesClosedThisFrame ? 1 : 0;
             perclosIdx = (perclosIdx + 1) % DROWSY_PERCLOS_WINDOW_FRAMES;
             if (perclosFilled < DROWSY_PERCLOS_WINDOW_FRAMES)
@@ -449,14 +492,22 @@ void taskDrowsiness(void *pv)
             if (eyesClosedThisFrame)
             {
                 eyeClosedAccumMs += dtMs;
+                eyeOpenAccumMs = 0;
                 consecutiveOpenFrames = 0;
             }
             else
             {
+                eyeOpenAccumMs += dtMs;
                 consecutiveOpenFrames++;
                 if (consecutiveOpenFrames >= 2)
                 {
                     eyeClosedAccumMs = 0;
+                }
+                if (eyeOpenAccumMs >= 1200)
+                {
+                    perclosFilled = 0;
+                    perclosIdx = 0;
+                    memset(perclosRing, 0, sizeof(perclosRing));
                 }
             }
 
@@ -475,6 +526,9 @@ void taskDrowsiness(void *pv)
         }
         else
         {
+            noFaceAccumMs += dtMs;
+            eyeOpenAccumMs = 0;
+            prevEyesClosed = false;
             // Mất mặt tạm thời: giảm từ từ để tránh báo giả khi tài xế liếc gương chiếu hậu
             if (eyeClosedAccumMs > dtMs)
             {
@@ -485,6 +539,18 @@ void taskDrowsiness(void *pv)
                 eyeClosedAccumMs = 0;
             }
             yawnAccumMs = 0;
+
+            if (noFaceAccumMs >= 3000)
+            {
+                perclosFilled = 0;
+                perclosIdx = 0;
+                memset(perclosRing, 0, sizeof(perclosRing));
+            }
+            else if (noFaceAccumMs >= 1000)
+            {
+                perclosRing[perclosIdx] = 0;
+                perclosIdx = (perclosIdx + 1) % DROWSY_PERCLOS_WINDOW_FRAMES;
+            }
         }
 
         float perclosPct = 0.0f;
@@ -501,21 +567,34 @@ void taskDrowsiness(void *pv)
         // Phân mức cảnh báo buồn ngủ
         DrowsinessLevel level = DROWSY_NONE;
         const bool isYawnAlert = (yawnAccumMs >= DROWSY_YAWN_WARN_MS);
+        const bool canAlert = faceFound || (noFaceAccumMs < 500);
+        const bool driverAwakeNow = faceFound && !eyesClosedThisFrame && (eyeOpenAccumMs >= 400);
 
-        if (
-            eyeClosedAccumMs >= DROWSY_EYE_ALARM_MS ||
-            (perclosFilled >= 25 && perclosPct >= DROWSY_PERCLOS_ALARM_PCT)
-        )
+        if (canAlert)
         {
-            level = DROWSY_LEVEL_ALARM;
-        }
-        else if (
-            eyeClosedAccumMs >= DROWSY_EYE_WARN_MS ||
-            isYawnAlert ||
-            (perclosFilled >= 20 && perclosPct >= DROWSY_PERCLOS_WARN_PCT)
-        )
-        {
-            level = DROWSY_LEVEL_WARN;
+            if (
+                !driverAwakeNow &&
+                (
+                    eyeClosedAccumMs >= DROWSY_EYE_ALARM_MS ||
+                    (perclosFilled >= 25 && perclosPct >= DROWSY_PERCLOS_ALARM_PCT && eyesClosedThisFrame)
+                )
+            )
+            {
+                level = DROWSY_LEVEL_ALARM;
+            }
+            else if (
+                isYawnAlert ||
+                (
+                    !driverAwakeNow &&
+                    (
+                        eyeClosedAccumMs >= DROWSY_EYE_WARN_MS ||
+                        (perclosFilled >= 20 && perclosPct >= DROWSY_PERCLOS_WARN_PCT)
+                    )
+                )
+            )
+            {
+                level = DROWSY_LEVEL_WARN;
+            }
         }
 
         const uint32_t now = millis();
@@ -547,18 +626,6 @@ void taskDrowsiness(void *pv)
                 xEventGroupSetBits(systemEvents, BIT_DROWSY_ALARM_ACTIVE);
             }
 
-            if ((uint32_t)(now - lastAlarmBeepMs) >= 650)
-            {
-                lastAlarmBeepMs = now;
-                Serial.printf(
-                    "[DROWSY ALARM] LEVEL 2! eyeClosed=%lums PERCLOS=%.1f%% FPS=%.1f\n",
-                    (unsigned long)eyeClosedAccumMs,
-                    perclosPct,
-                    smoothedFps
-                );
-                outputDrowsyAlarmPulse();
-            }
-
             // Gửi ảnh sự kiện buồn ngủ lên Azure (có cooldown để không nghẽn băng thông 4G)
             if (
                 lastCloudEventMs == 0 ||
@@ -578,25 +645,6 @@ void taskDrowsiness(void *pv)
                 {
                     lastCloudEventMs = now;
                 }
-            }
-        }
-        else if (level == DROWSY_LEVEL_WARN)
-        {
-            if (systemEvents)
-            {
-                xEventGroupClearBits(systemEvents, BIT_DROWSY_ALARM_ACTIVE);
-            }
-
-            if ((uint32_t)(now - lastWarnBeepMs) >= 2000)
-            {
-                lastWarnBeepMs = now;
-                Serial.printf(
-                    "[DROWSY WARN] LEVEL 1! eyeClosed=%lums yawn=%lums PERCLOS=%.1f%%\n",
-                    (unsigned long)eyeClosedAccumMs,
-                    (unsigned long)yawnAccumMs,
-                    perclosPct
-                );
-                outputDrowsyWarnPulse();
             }
         }
         else
@@ -629,23 +677,55 @@ void taskDrowsiness(void *pv)
             }
         }
 
-        // Log chẩn đoán gọn mỗi 5 giây
-        if ((uint32_t)(now - lastDiagPrintMs) >= 5000)
+        // Trả framebuffer ngay trước khi phát còi/LED để OV3660 không bị kẹt frame
+        releaseCameraFrameQuiet(fb);
+        fb = nullptr;
+
+        if (level == DROWSY_LEVEL_ALARM)
+        {
+            if ((uint32_t)(now - lastAlarmBeepMs) >= 1000)
+            {
+                lastAlarmBeepMs = now;
+                Serial.printf(
+                    "[DROWSY ALARM] LEVEL 2! eyeClosed=%lums PERCLOS=%.1f%% FPS=%.1f\n",
+                    (unsigned long)eyeClosedAccumMs,
+                    perclosPct,
+                    smoothedFps
+                );
+                outputDrowsyAlarmPulse();
+            }
+        }
+        else if (level == DROWSY_LEVEL_WARN)
+        {
+            if ((uint32_t)(now - lastWarnBeepMs) >= 2000)
+            {
+                lastWarnBeepMs = now;
+                Serial.printf(
+                    "[DROWSY WARN] LEVEL 1! eyeClosed=%lums yawn=%lums PERCLOS=%.1f%%\n",
+                    (unsigned long)eyeClosedAccumMs,
+                    (unsigned long)yawnAccumMs,
+                    perclosPct
+                );
+                outputDrowsyWarnPulse();
+            }
+        }
+
+        // Log chẩn đoán gọn mỗi 2 giây
+        if ((uint32_t)(now - lastDiagPrintMs) >= 2000)
         {
             lastDiagPrintMs = now;
             Serial.printf(
-                "[CORE1 AI] face=%s score=%.2f/%.2f eyeMs=%lu PERCLOS=%.1f%% fps=%.1f\n",
+                "[CORE1 AI] face=%s eye=%s score=%.2f/%.2f (th=%.2f) eyeMs=%lu PERCLOS=%.1f%% fps=%.1f\n",
                 faceFound ? "YES" : "NO",
+                eyesClosedThisFrame ? "CLOSED" : "OPEN",
                 currentEyeScore,
                 openEyeBaseline,
+                openEyeBaseline * 0.76f,
                 (unsigned long)eyeClosedAccumMs,
                 perclosPct,
                 smoothedFps
             );
         }
-
-        // Luôn trả framebuffer ngay cuối chu kỳ
-        releaseCameraFrameQuiet(fb);
 
         // Nhường nhịp ngắn để Task Watchdog trên Core 1 luôn khỏe mạnh
         vTaskDelay(pdMS_TO_TICKS(15));

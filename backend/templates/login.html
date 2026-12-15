@@ -13,6 +13,16 @@
 
     <link
         rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+    >
+
+    <link
+        rel="stylesheet"
+        href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css"
+    >
+
+    <link
+        rel="stylesheet"
         href="{{ url_for('static', filename='css/login.css') }}"
     >
 </head>
@@ -24,15 +34,19 @@
         <section class="login-card">
 
             <div class="brand">
-                <h1>SmartFleet</h1>
-                <p>Fleet Management System</p>
+                <div class="brand-badge">
+                    <i class="fa-solid fa-truck-fast"></i>
+                </div>
+                <div>
+                    <h1>SmartFleet</h1>
+                    <p>IoT Fleet &amp; Driver Monitoring</p>
+                </div>
             </div>
 
             <div class="login-heading">
                 <h2>Đăng nhập quản trị</h2>
                 <p>
-                    Đăng nhập để quản lý phương tiện,
-                    tài xế và hành trình.
+                    Đăng nhập để giám sát GPS, camera cabin và quản lý tài xế theo thời gian thực.
                 </p>
             </div>
 
@@ -81,10 +95,15 @@
                     id="loginButton"
                     type="submit"
                 >
-                    Đăng nhập
+                    <i class="fa-solid fa-right-to-bracket"></i>
+                    <span>Đăng nhập</span>
                 </button>
 
             </form>
+
+            <p class="login-footer">
+                SmartFleet Control Center · Azure Cloud
+            </p>
 
         </section>
 
