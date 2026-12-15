@@ -76,8 +76,8 @@
 // Khoảng cách tối thiểu giữa 2 lần đẩy sự kiện buồn ngủ lên Cloud
 #define DROWSY_CLOUD_COOLDOWN_MS        15000
 
-// Cập nhật frame mới nhất liên tục (0ms gap) giữa Core 1 -> Core 0
-#define LIVE_CAMERA_UPLOAD_INTERVAL_MS  80
+// Chu kỳ ESP32 kiểm tra xem Admin có bấm nút "Yêu cầu chụp ảnh ngay" trên Web không
+#define CAMERA_CMD_POLL_INTERVAL_MS     8000
 
 // Chiều lắp đặt cảm biến OV3660 (đổi thành 1 nếu ảnh trên Web bị ngược đầu/ngược trái phải)
 #define CAMERA_VFLIP                    0

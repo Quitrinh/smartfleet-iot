@@ -149,9 +149,8 @@ bool initCamera()
     //
     // --------------------------------------------------------
 
-    // Chất lượng 15 ở QVGA 320x240 giữ nét khuôn mặt cho AI nhưng giảm kích thước
-    // còn ~4-6 KB giúp tốc độ đẩy ảnh liên tục qua 4G tăng gấp đôi.
-    config.jpeg_quality = 15;
+    // Chỉ gửi ảnh khi buồn ngủ hoặc Admin yêu cầu nên dùng chất lượng 10 cho ảnh rõ nét
+    config.jpeg_quality = 10;
 
 
     // ========================================================
@@ -252,12 +251,12 @@ bool initCamera()
     // while existing project logs may expose the sensor
     // identifier differently.
     //
-    // Bật tự động bù sáng (AEC2 + AGC Gain) để quay trong cabin buổi tối rõ mặt tài xế
+    // Tự động cân bằng sáng vừa phải (Gain tối đa 8X để giảm nhiễu hạt màu ban đêm)
     sensor->set_gain_ctrl(sensor, 1);
     sensor->set_exposure_ctrl(sensor, 1);
     sensor->set_aec2(sensor, 1);
-    sensor->set_ae_level(sensor, 1);
-    sensor->set_gainceiling(sensor, GAINCEILING_32X);
+    sensor->set_ae_level(sensor, 0);
+    sensor->set_gainceiling(sensor, GAINCEILING_8X);
     sensor->set_whitebal(sensor, 1);
     sensor->set_awb_gain(sensor, 1);
 

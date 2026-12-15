@@ -284,7 +284,6 @@ void taskDrowsiness(void *pv)
     uint32_t yawnAccumMs = 0;
 
     uint32_t lastFrameTickMs = millis();
-    uint32_t lastLiveUploadMs = 0;
     uint32_t lastCloudEventMs = 0;
     uint32_t lastWarnBeepMs = 0;
     uint32_t lastAlarmBeepMs = 0;
@@ -560,7 +559,7 @@ void taskDrowsiness(void *pv)
                 outputDrowsyAlarmPulse();
             }
 
-            // Gửi ảnh sự kiện lên Azure (có cooldown để không nghẽn băng thông 4G)
+            // Gửi ảnh sự kiện buồn ngủ lên Azure (có cooldown để không nghẽn băng thông 4G)
             if (
                 lastCloudEventMs == 0 ||
                 (uint32_t)(now - lastCloudEventMs) >= DROWSY_CLOUD_COOLDOWN_MS
@@ -578,24 +577,6 @@ void taskDrowsiness(void *pv)
                         eyeClosedAccumMs))
                 {
                     lastCloudEventMs = now;
-                    lastLiveUploadMs = now;
-                }
-            }
-            else if ((uint32_t)(now - lastLiveUploadMs) >= LIVE_CAMERA_UPLOAD_INTERVAL_MS)
-            {
-                // Trong thời gian cooldown sự kiện, vẫn cập nhật luồng ảnh Live bình thường
-                if (publishCameraFrameForUpload(
-                        fb->buf,
-                        fb->len,
-                        snap.tripId,
-                        false,
-                        faceFound,
-                        snap.latitude,
-                        snap.longitude,
-                        perclosPct,
-                        eyeClosedAccumMs))
-                {
-                    lastLiveUploadMs = now;
                 }
             }
         }
@@ -617,26 +598,6 @@ void taskDrowsiness(void *pv)
                 );
                 outputDrowsyWarnPulse();
             }
-
-            if (
-                lastLiveUploadMs == 0 ||
-                (uint32_t)(now - lastLiveUploadMs) >= LIVE_CAMERA_UPLOAD_INTERVAL_MS
-            )
-            {
-                if (publishCameraFrameForUpload(
-                        fb->buf,
-                        fb->len,
-                        snap.tripId,
-                        false,
-                        faceFound,
-                        snap.latitude,
-                        snap.longitude,
-                        perclosPct,
-                        eyeClosedAccumMs))
-                {
-                    lastLiveUploadMs = now;
-                }
-            }
         }
         else
         {
@@ -644,26 +605,27 @@ void taskDrowsiness(void *pv)
             {
                 xEventGroupClearBits(systemEvents, BIT_DROWSY_ALARM_ACTIVE);
             }
+        }
 
-            // Luôn nạp sẵn frame mới nhất vào PSRAM để Core 0 đẩy liên tục back-to-back
-            if (
-                lastLiveUploadMs == 0 ||
-                (uint32_t)(now - lastLiveUploadMs) >= LIVE_CAMERA_UPLOAD_INTERVAL_MS
-            )
+        // Nếu Admin trên Web vừa bấm "Yêu cầu chụp ảnh tài xế ngay" -> chụp ngay 1 tấm sắc nét gửi lên
+        if (
+            systemEvents &&
+            (xEventGroupGetBits(systemEvents) & BIT_ADMIN_CAPTURE_REQ)
+        )
+        {
+            xEventGroupClearBits(systemEvents, BIT_ADMIN_CAPTURE_REQ);
+            if (publishCameraFrameForUpload(
+                    fb->buf,
+                    fb->len,
+                    snap.tripId,
+                    false,
+                    faceFound,
+                    snap.latitude,
+                    snap.longitude,
+                    perclosPct,
+                    eyeClosedAccumMs))
             {
-                if (publishCameraFrameForUpload(
-                        fb->buf,
-                        fb->len,
-                        snap.tripId,
-                        false,
-                        faceFound,
-                        snap.latitude,
-                        snap.longitude,
-                        perclosPct,
-                        eyeClosedAccumMs))
-                {
-                    lastLiveUploadMs = now;
-                }
+                Serial.println("[CORE1 AI] Captured on-demand snapshot for Admin");
             }
         }
 

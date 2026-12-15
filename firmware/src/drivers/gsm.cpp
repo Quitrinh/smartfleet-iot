@@ -10,8 +10,7 @@
 
 static HardwareSerial gsmSerial(2);
 
-#define GSM_BAUD_DEFAULT 115200
-#define GSM_BAUD_FAST    230400
+#define GSM_BAUD 115200
 
 // ============================================================
 // AZURE
@@ -34,6 +33,9 @@ static const char *ACCESS_URL =
 
 static const char *CAMERA_URL =
     "https://smartfleet-api-dev-hdffarevhgdzbzbv.eastasia-01.azurewebsites.net/api/camera/upload";
+
+static const char *CAMERA_CMD_URL =
+    "https://smartfleet-api-dev-hdffarevhgdzbzbv.eastasia-01.azurewebsites.net/api/camera/command/";
 
 // ============================================================
 // SMS
@@ -249,75 +251,35 @@ bool initGSM()
     tlsContextConfigured = false;
     Serial.println();
     Serial.println("================================");
-    Serial.println(" GSM INITIALIZATION (FAST UART)");
+    Serial.println(" GSM INITIALIZATION (115200)");
     Serial.println("================================");
 
     gsmSerial.setRxBufferSize(2048);
 
-    // 1. Thử kết nối nhanh ở 230400 trước (trường hợp ESP32 vừa reset nóng khi A7680C đã ở 230400)
-    gsmSerial.begin(
-        GSM_BAUD_FAST,
-        SERIAL_8N1,
-        GSM_RX_PIN,
-        GSM_TX_PIN);
-
-    delay(400);
-
-    bool modemFound = false;
-    uint32_t activeBaud = GSM_BAUD_FAST;
-
-    for (int fastTry = 1; fastTry <= 2; fastTry++)
+    // Nếu modem vẫn đang giữ 230400 từ phiên chạy trước (chưa ngắt nguồn), hạ sạch về 115200
+    gsmSerial.begin(230400, SERIAL_8N1, GSM_RX_PIN, GSM_TX_PIN);
+    delay(200);
+    if (sendATCommandQuiet("AT", "OK", 400))
     {
-        if (sendATCommandQuiet("AT", "OK", 500))
-        {
-            modemFound = true;
-            Serial.println("[GSM] Modem already running at 230400 baud!");
-            break;
-        }
-        delay(150);
+        sendATCommandQuiet("AT+IPR=115200", "OK", 800);
+        delay(80);
     }
 
-    // 2. Nếu chưa phản hồi, mở ở tốc độ mặc định 115200 rồi đàm phán nâng lên 230400
-    if (!modemFound)
+    gsmSerial.updateBaudRate(GSM_BAUD);
+    delay(1000);
+
+    bool modemFound = false;
+    for (int i = 1; i <= 10; i++)
     {
-        gsmSerial.updateBaudRate(GSM_BAUD_DEFAULT);
-        activeBaud = GSM_BAUD_DEFAULT;
-        delay(1500);
+        Serial.print("[GSM] AT attempt: ");
+        Serial.println(i);
 
-        for (int i = 1; i <= 10; i++)
+        if (sendATCommand("AT", "OK", 1500))
         {
-            Serial.print("[GSM] AT attempt (115200): ");
-            Serial.println(i);
-
-            if (sendATCommand("AT", "OK", 1500))
-            {
-                modemFound = true;
-
-                // Nâng tốc độ UART phiên hiện tại lên 230400 để bắn ảnh JPEG nhanh gấp đôi
-                if (sendATCommand("AT+IPR=230400", "OK", 1500))
-                {
-                    delay(60);
-                    gsmSerial.updateBaudRate(GSM_BAUD_FAST);
-                    delay(60);
-
-                    if (
-                        sendATCommandQuiet("AT", "OK", 600) ||
-                        sendATCommandQuiet("AT", "OK", 600))
-                    {
-                        activeBaud = GSM_BAUD_FAST;
-                        Serial.println("[GSM] UART upgraded to 230400 baud!");
-                    }
-                    else
-                    {
-                        gsmSerial.updateBaudRate(GSM_BAUD_DEFAULT);
-                        activeBaud = GSM_BAUD_DEFAULT;
-                        Serial.println("[GSM] Fallback to 115200 baud.");
-                    }
-                }
-                break;
-            }
-            delay(800);
+            modemFound = true;
+            break;
         }
+        delay(800);
     }
 
     if (!modemFound)
@@ -326,7 +288,7 @@ bool initGSM()
         return false;
     }
 
-    Serial.printf("[GSM] MODEM READY @ %lu baud\n", (unsigned long)activeBaud);
+    Serial.println("[GSM] MODEM READY @ 115200 baud");
 
     sendATCommandQuiet("ATE0", "OK", 1500);
     sendATCommandQuiet("AT+CMGF=1", "OK", 1500);
@@ -1663,6 +1625,7 @@ GPSUploadResult postGPSLocation(
     result.saved = false;
     result.reason = "";
     result.gpsLogId = 0;
+    result.captureRequested = false;
 
     if (deviceId.length() == 0)
     {
@@ -1793,6 +1756,9 @@ GPSUploadResult postGPSLocation(
         gpsLogObj.length() > 0
             ? jsonLong(gpsLogObj, "id", 0)
             : jsonLong(http.body, "gps_log_id", 0);
+
+    result.captureRequested =
+        jsonBool(http.body, "capture_requested", false);
 
     result.reason =
         jsonString(
@@ -2125,7 +2091,8 @@ static bool configureCameraRequest(
     bool isDrowsyAlert,
     bool faceDetected,
     float perclosPct,
-    uint32_t eyeClosedMs)
+    uint32_t eyeClosedMs,
+    bool isAdminManual)
 {
     String url =
         String(CAMERA_URL) +
@@ -2143,6 +2110,10 @@ static bool configureCameraRequest(
     if (isDrowsyAlert)
     {
         url += "&alert=1";
+    }
+    if (isAdminManual)
+    {
+        url += "&manual=1";
     }
 
     String urlCommand =
@@ -2177,7 +2148,8 @@ CameraUploadResult postCameraImage(
     bool isDrowsyAlert,
     bool faceDetected,
     float perclosPct,
-    uint32_t eyeClosedMs)
+    uint32_t eyeClosedMs,
+    bool isAdminManual)
 {
     CameraUploadResult result;
 
@@ -2210,7 +2182,8 @@ CameraUploadResult postCameraImage(
             isDrowsyAlert,
             faceDetected,
             perclosPct,
-            eyeClosedMs))
+            eyeClosedMs,
+            isAdminManual))
     {
         closeCameraHttpSession();
 
@@ -2222,7 +2195,8 @@ CameraUploadResult postCameraImage(
                 isDrowsyAlert,
                 faceDetected,
                 perclosPct,
-                eyeClosedMs))
+                eyeClosedMs,
+                isAdminManual))
         {
             result.reason = "HTTP_CONFIG_FAILED";
             closeCameraHttpSession();
@@ -2382,15 +2356,114 @@ action_done:
     }
 
     Serial.printf(
-        "[CAM 4G] %uB -> HTTP %d in %lums (alert=%d face=%d P=%.0f%%)\n",
+        "[CAM 4G] %uB -> HTTP %d in %lums (%s face=%d P=%.0f%%)\n",
         (unsigned)jpegLength,
         result.httpStatus,
         (unsigned long)(millis() - uploadStartedAt),
-        isDrowsyAlert ? 1 : 0,
+        isDrowsyAlert ? "DROWSY_ALERT" : (isAdminManual ? "ADMIN_REQ" : "SNAP"),
         faceDetected ? 1 : 0,
         perclosPct
     );
 
     return result;
+}
+
+// ============================================================
+// CHECK ADMIN ON-DEMAND CAPTURE REQUEST (GET /api/camera/command/<id>)
+// ============================================================
+
+bool checkCameraCaptureCommand(
+    const String &deviceId)
+{
+    if (deviceId.length() == 0)
+    {
+        return false;
+    }
+
+    if (!openCameraHttpSession())
+    {
+        return false;
+    }
+
+    String urlCommand =
+        "AT+HTTPPARA=\"URL\",\"" +
+        String(CAMERA_CMD_URL) +
+        deviceId +
+        "\"";
+
+    if (!sendATCommandQuiet(urlCommand.c_str(), "OK", 2000))
+    {
+        closeCameraHttpSession();
+        if (
+            !openCameraHttpSession() ||
+            !sendATCommandQuiet(urlCommand.c_str(), "OK", 2500))
+        {
+            closeCameraHttpSession();
+            return false;
+        }
+    }
+
+    clearGSMBuffer();
+    gsmSerial.println("AT+HTTPACTION=0"); // HTTP GET siêu nhẹ
+
+    HTTPResult http;
+    http.actionReceived = false;
+    http.status = 0;
+    http.dataLength = 0;
+
+    String actResp;
+    actResp.reserve(96);
+    uint32_t actStart = millis();
+
+    while (millis() - actStart < 12000)
+    {
+        while (gsmSerial.available() > 0)
+        {
+            actResp += (char)gsmSerial.read();
+
+            if (actResp.indexOf("+HTTPACTION:") >= 0)
+            {
+                delay(15);
+                while (gsmSerial.available() > 0)
+                {
+                    actResp += (char)gsmSerial.read();
+                }
+
+                int st = 0;
+                int len = 0;
+                if (parseHTTPAction(actResp, st, len))
+                {
+                    http.actionReceived = true;
+                    http.status = st;
+                    http.dataLength = len;
+                    goto cmd_done;
+                }
+            }
+
+            if (actResp.indexOf("ERROR") >= 0)
+            {
+                goto cmd_done;
+            }
+        }
+        delay(2);
+    }
+
+cmd_done:
+    if (!http.actionReceived || http.status < 200 || http.status >= 300)
+    {
+        if (!http.actionReceived || http.status >= 700)
+        {
+            closeCameraHttpSession();
+        }
+        return false;
+    }
+
+    if (http.dataLength <= 0)
+    {
+        return false;
+    }
+
+    String body = readHTTPBody(http.dataLength);
+    return jsonBool(body, "capture_requested", false);
 }
 

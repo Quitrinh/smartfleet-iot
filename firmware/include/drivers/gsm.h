@@ -139,6 +139,9 @@ struct GPSUploadResult
 
     // ID của row gps_logs vừa tạo
     long gpsLogId;
+
+    // Server báo kèm: Admin có đang yêu cầu chụp ảnh hiện tại không
+    bool captureRequested;
 };
 
 
@@ -340,7 +343,13 @@ CameraUploadResult postCameraImage(
     bool isDrowsyAlert = false,
     bool faceDetected = false,
     float perclosPct = 0.0f,
-    uint32_t eyeClosedMs = 0
+    uint32_t eyeClosedMs = 0,
+    bool isAdminManual = false
+);
+
+// Kiểm tra nhẹ xem Admin trên Web có đang yêu cầu chụp ảnh tức thời không
+bool checkCameraCaptureCommand(
+    const String &deviceId
 );
 
 

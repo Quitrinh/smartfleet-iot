@@ -237,6 +237,7 @@ void taskGSM(void *pv)
     updateSharedNetworkState(modemReady, net4GReady, getPendingOfflineGpsCount());
 
     uint32_t lastReconnectAttemptMs = millis();
+    uint32_t lastCmdPollMs = millis();
     uint8_t consecutiveNetErrors = 0;
 
     while (1)
@@ -445,6 +446,12 @@ void taskGSM(void *pv)
                     gpsRes.gpsLogId,
                     (unsigned long)getPendingOfflineGpsCount()
                 );
+
+                if (gpsRes.captureRequested && systemEvents)
+                {
+                    Serial.println("[ADMIN CMD] Capture requested (via GPS response)");
+                    xEventGroupSetBits(systemEvents, BIT_ADMIN_CAPTURE_REQ);
+                }
             }
             else if (gpsRes.requestOK && isPermanentGpsReject(gpsRes.reason))
             {
@@ -482,7 +489,7 @@ void taskGSM(void *pv)
         );
 
         // --------------------------------------------------------
-        // 5. ƯU TIÊN 4: ẢNH LIVE CAMERA ĐỊNH KỲ (LUỒNG MƯỢT LIÊN TỤC)
+        // 5. ƯU TIÊN 4: ẢNH CHỤP THEO YÊU CẦU ADMIN (ON-DEMAND)
         // --------------------------------------------------------
         pendingIsDrowsy = false;
         pendingHasFrame = hasPublishedCameraFrame(pendingIsDrowsy);
@@ -530,7 +537,8 @@ void taskGSM(void *pv)
                     false,
                     faceDetected,
                     perclos,
-                    eyeMs
+                    eyeMs,
+                    true
                 );
                 if (!camRes.requestOK)
                 {
@@ -543,6 +551,30 @@ void taskGSM(void *pv)
             }
         }
 
+        // --------------------------------------------------------
+        // 6. ƯU TIÊN 5: KIỂM TRA LỆNH CHỤP TỪ ADMIN (MỖI 8 GIÂY)
+        // --------------------------------------------------------
+        {
+            SharedAppState snap = getAppStateSnapshot();
+            if (
+                snap.tripActive &&
+                net4GReady &&
+                uxQueueMessagesWaiting(authRequestQueue) == 0 &&
+                (uint32_t)(now - lastCmdPollMs) >= CAMERA_CMD_POLL_INTERVAL_MS
+            )
+            {
+                lastCmdPollMs = now;
+                if (checkCameraCaptureCommand(String(snap.deviceId)))
+                {
+                    Serial.println("[ADMIN CMD] Capture requested -> notifying Core 1");
+                    if (systemEvents)
+                    {
+                        xEventGroupSetBits(systemEvents, BIT_ADMIN_CAPTURE_REQ);
+                    }
+                }
+            }
+        }
+
         // QUAN TRỌNG: xClearOnExit = pdFALSE để KHÔNG tự xóa mất cờ sự kiện trước vòng lặp mới!
         if (systemEvents)
         {
@@ -551,13 +583,13 @@ void taskGSM(void *pv)
                 BIT_NEED_SIM | BIT_DROWSY_UPLOAD_REQ | BIT_LIVE_CAM_UPLOAD_REQ,
                 pdFALSE,
                 pdFALSE,
-                pdMS_TO_TICKS(20)
+                pdMS_TO_TICKS(100)
             );
             xEventGroupClearBits(systemEvents, BIT_NEED_SIM);
         }
         else
         {
-            vTaskDelay(pdMS_TO_TICKS(20));
+            vTaskDelay(pdMS_TO_TICKS(100));
         }
     }
 }

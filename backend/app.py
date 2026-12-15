@@ -2599,7 +2599,9 @@ def save_gps_location():
 
                 "status":
                     vehicle["status"]
-            }
+            },
+
+            "capture_requested": _get_capture_command(device_id)
 
         }), 200
 
@@ -2928,17 +2930,20 @@ def get_trip_gps_history(trip_id):
 
 
 # ============================================================
-# CAMERA CLOUD & SNAPSHOT ARCHIVE (LIVE + PERIODIC + DROWSY ALERT)
-# ESP32 -> A7680C (230400 Keep-Alive) -> 4G -> Azure Flask
+# CAMERA CLOUD & EVENT-DRIVEN ARCHIVE (DROWSY ALERT + ON-DEMAND)
+# ESP32 (Core 1 AI 16+ FPS -> Core 0 A7680C 115200) -> Azure Flask
 # ============================================================
 
-# Trên Azure Linux App Service, /home/site là ổ lưu trữ bền vững (không mất khi restart)
+# Ảnh mới nhất & cờ lệnh đặt trên /tmp (ổ đĩa cục bộ siêu nhanh, tránh khóa SMB)
+CAMERA_DIR = os.path.join("/tmp", "smartfleet_camera")
+os.makedirs(CAMERA_DIR, exist_ok=True)
+
+# Kho ảnh lịch sử (Buồn ngủ & Theo yêu cầu Admin) ghi vào /home/site bền vững
 _PERSIST_ROOT = "/home/site" if os.path.isdir("/home/site") and os.access("/home/site", os.W_OK) else "/tmp"
-CAMERA_DIR = os.path.join(_PERSIST_ROOT, "smartfleet_camera")
-CAMERA_HISTORY_DIR = os.path.join(CAMERA_DIR, "history")
+CAMERA_HISTORY_DIR = os.path.join(_PERSIST_ROOT, "smartfleet_camera_history")
 os.makedirs(CAMERA_HISTORY_DIR, exist_ok=True)
 
-PERIODIC_SAVE_INTERVAL_SEC = 60
+CAPTURE_CMD_TTL_SEC = 90
 MAX_ARCHIVED_SNAPSHOTS = 60
 
 def _write_json_atomic(meta_path, payload):
@@ -2974,12 +2979,39 @@ def _safe_snapshot_filename(value):
         return None
     return value[:120]
 
+def _set_capture_command(device_id, requested):
+    cmd_path = os.path.join(CAMERA_DIR, f"{device_id}.cmd.json")
+    if requested:
+        _write_json_atomic(cmd_path, {
+            "capture_requested": True,
+            "requested_at": datetime.now(timezone.utc).timestamp()
+        })
+    else:
+        _write_json_atomic(cmd_path, {
+            "capture_requested": False,
+            "requested_at": 0
+        })
+
+def _get_capture_command(device_id):
+    if not device_id:
+        return False
+    cmd_path = os.path.join(CAMERA_DIR, f"{device_id}.cmd.json")
+    data = _read_json_safe(cmd_path)
+    if not isinstance(data, dict) or not data.get("capture_requested"):
+        return False
+    req_at = float(data.get("requested_at", 0) or 0)
+    now_epoch = datetime.now(timezone.utc).timestamp()
+    if (now_epoch - req_at) > CAPTURE_CMD_TTL_SEC:
+        _set_capture_command(device_id, False)
+        return False
+    return True
+
 def _archive_camera_snapshot(device_id, jpeg_bytes, kind, trip_id, captured_at, face, perclos, eye_ms):
     dev_dir = os.path.join(CAMERA_HISTORY_DIR, device_id)
     os.makedirs(dev_dir, exist_ok=True)
 
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-    prefix = "alert" if kind == "DROWSINESS_ALERT" else ("manual" if kind == "MANUAL" else "periodic")
+    prefix = "alert" if kind == "DROWSINESS_ALERT" else ("manual" if kind in ("ADMIN_REQUEST", "MANUAL") else "snap")
     filename = f"{prefix}_{now_ms}_trip{trip_id}.jpg"
     file_path = os.path.join(dev_dir, filename)
 
@@ -3023,11 +3055,38 @@ def _archive_camera_snapshot(device_id, jpeg_bytes, kind, trip_id, captured_at, 
     _write_json_atomic(index_path, items)
     return entry
 
+@app.post("/api/camera/request/<device_id>")
+@admin_api_required
+def camera_request_capture(device_id):
+    device_id = _safe_camera_device_id(device_id)
+    if not device_id:
+        return jsonify(status="error", reason="INVALID_DEVICE_ID"), 400
+
+    _set_capture_command(device_id, True)
+    return jsonify(
+        status="ok",
+        device_id=device_id,
+        capture_requested=True
+    ), 200
+
+@app.get("/api/camera/command/<device_id>")
+def camera_get_command(device_id):
+    device_id = _safe_camera_device_id(device_id)
+    if not device_id:
+        return jsonify(status="error", reason="INVALID_DEVICE_ID"), 400
+
+    return jsonify(
+        status="ok",
+        device_id=device_id,
+        capture_requested=_get_capture_command(device_id)
+    ), 200
+
 @app.post("/api/camera/upload")
 def camera_upload():
     device_id = _safe_camera_device_id(request.args.get("device_id"))
     trip_text = str(request.args.get("trip_id", "")).strip()
     is_alert = str(request.args.get("alert", "0")).strip() in ("1", "true", "yes")
+    is_manual = str(request.args.get("manual", "0")).strip() in ("1", "true", "yes")
     face_detected = str(request.args.get("face", "0")).strip() in ("1", "true", "yes")
 
     try:
@@ -3072,13 +3131,13 @@ def camera_upload():
 
     now_dt = datetime.now(timezone.utc)
     captured_at = now_dt.isoformat()
-    now_epoch = now_dt.timestamp()
 
     live_meta = {
         "trip_id": trip_id,
         "captured_at": captured_at,
         "size_bytes": len(jpeg),
         "is_alert": is_alert,
+        "is_manual": is_manual,
         "face_detected": face_detected,
         "perclos": perclos,
         "eye_ms": eye_ms
@@ -3087,6 +3146,9 @@ def camera_upload():
         os.path.join(CAMERA_DIR, f"{device_id}.meta.json"),
         live_meta
     )
+
+    if is_alert or is_manual:
+        _set_capture_command(device_id, False)
 
     archived_kind = None
 
@@ -3113,19 +3175,13 @@ def camera_upload():
             captured_at, face_detected, perclos, eye_ms
         )
         archived_kind = "DROWSINESS_ALERT"
-    else:
-        # 2. Tự động lưu ảnh định kỳ hành trình (mỗi 60 giây 1 tấm)
-        periodic_stamp_path = os.path.join(CAMERA_DIR, f"{device_id}.periodic.json")
-        p_meta = _read_json_safe(periodic_stamp_path) or {}
-        last_p_epoch = float(p_meta.get("last_epoch", 0.0) or 0.0)
-
-        if (now_epoch - last_p_epoch) >= PERIODIC_SAVE_INTERVAL_SEC:
-            _write_json_atomic(periodic_stamp_path, {"last_epoch": now_epoch})
-            _archive_camera_snapshot(
-                device_id, jpeg, "PERIODIC", trip_id,
-                captured_at, face_detected, perclos, eye_ms
-            )
-            archived_kind = "PERIODIC"
+    elif is_manual:
+        # 2. Lưu ảnh chụp theo yêu cầu kiểm tra của Admin (ADMIN_REQUEST)
+        _archive_camera_snapshot(
+            device_id, jpeg, "ADMIN_REQUEST", trip_id,
+            captured_at, face_detected, perclos, eye_ms
+        )
+        archived_kind = "ADMIN_REQUEST"
 
     return jsonify(
         status="ok",
@@ -3133,6 +3189,7 @@ def camera_upload():
         device_id=device_id,
         trip_id=trip_id,
         is_alert=is_alert,
+        is_manual=is_manual,
         archived=archived_kind,
         size_bytes=len(jpeg),
         captured_at=captured_at,
@@ -3245,7 +3302,7 @@ def camera_manual_save(device_id):
     entry = _archive_camera_snapshot(
         device_id=device_id,
         jpeg_bytes=jpeg,
-        kind="MANUAL",
+        kind="ADMIN_REQUEST",
         trip_id=meta.get("trip_id") or 0,
         captured_at=datetime.now(timezone.utc).isoformat(),
         face=bool(meta.get("face_detected", False)),
@@ -3280,12 +3337,14 @@ def camera_status(device_id):
     index_path = os.path.join(CAMERA_HISTORY_DIR, device_id, "index.json")
     hist = _read_json_safe(index_path)
     history_count = len(hist) if isinstance(hist, list) else 0
+    capture_requested = _get_capture_command(device_id)
 
     if meta is None and not os.path.isfile(path):
         return jsonify(
             status="ok",
             found=False,
             device_id=device_id,
+            capture_requested=capture_requested,
             history_count=history_count,
             alert_found=has_alert,
             alert_captured_at=alert_meta["captured_at"] if alert_meta else None,
@@ -3312,6 +3371,7 @@ def camera_status(device_id):
         found=True,
         device_id=device_id,
         **meta,
+        capture_requested=capture_requested,
         history_count=history_count,
         alert_found=has_alert,
         alert_captured_at=alert_meta["captured_at"] if alert_meta else None,
@@ -3333,11 +3393,11 @@ def camera_page(device_id):
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SmartFleet Live Camera - {device_id}</title>
+<title>SmartFleet Camera Giám Sát - {device_id}</title>
 <style>
 :root{{
   --bg:#f4f6f8;--panel:#fff;--text:#17202a;--muted:#6b7280;
-  --line:#e5e7eb;--dark:#111827;--green:#16a34a;--red:#dc2626;--blue:#2563eb;
+  --line:#e5e7eb;--dark:#111827;--green:#16a34a;--red:#dc2626;--blue:#2563eb;--amber:#d97706;
 }}
 *{{box-sizing:border-box}}
 body{{margin:0;background:var(--bg);color:var(--text);font-family:Inter,Arial,sans-serif}}
@@ -3349,8 +3409,9 @@ body{{margin:0;background:var(--bg);color:var(--text);font-family:Inter,Arial,sa
 .header{{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:20px;flex-wrap:wrap}}
 .eyebrow{{font-size:12px;text-transform:uppercase;letter-spacing:1.3px;color:#64748b;font-weight:800}}
 h1{{margin:6px 0 5px;font-size:30px;letter-spacing:-.8px}} .subtitle{{margin:0;color:var(--muted);font-size:14px}}
-.btn-save{{background:var(--blue);color:#fff;border:0;border-radius:10px;padding:10px 16px;font-size:13px;font-weight:700;cursor:pointer}}
-.btn-save:hover{{background:#1d4ed8}}
+.btn-capture{{background:var(--blue);color:#fff;border:0;border-radius:10px;padding:11px 18px;font-size:13px;font-weight:700;cursor:pointer;display:flex;align-items:center;gap:8px}}
+.btn-capture:hover:not(:disabled){{background:#1d4ed8}}
+.btn-capture:disabled{{opacity:.65;cursor:wait}}
 .grid{{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(290px,.85fr);gap:20px;align-items:start}}
 .card{{background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:0 8px 28px rgba(15,23,42,.05);overflow:hidden}}
 .card-head{{padding:16px 19px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}}
@@ -3379,8 +3440,7 @@ h1{{margin:6px 0 5px;font-size:30px;letter-spacing:-.8px}} .subtitle{{margin:0;c
 .snap-meta{{padding:10px 12px;font-size:12px}}
 .tag{{display:inline-block;padding:3px 8px;border-radius:999px;font-size:10px;font-weight:800;margin-bottom:6px}}
 .tag.alert{{background:#fee2e2;color:#b91c1c}}
-.tag.periodic{{background:#dbeafe;color:#1d4ed8}}
-.tag.manual{{background:#f3e8ff;color:#6b21a8}}
+.tag.manual{{background:#dbeafe;color:#1d4ed8}}
 .tech{{margin-top:20px;padding:15px 18px;border:1px dashed #cbd5e1;border-radius:14px;color:#64748b;font-size:12px;background:#f8fafc}}
 .tech b{{color:#334155}}
 @media(max-width:850px){{.grid{{grid-template-columns:1fr}}.shell{{padding:18px}}.topbar{{padding:0 18px}}.camera-wrap{{min-height:260px}}}}
@@ -3393,34 +3453,34 @@ h1{{margin:6px 0 5px;font-size:30px;letter-spacing:-.8px}} .subtitle{{margin:0;c
 </header>
 <main class="shell">
   <div class="header">
-    <div><div class="eyebrow">Fleet monitoring & AI Drowsiness</div><h1>Live Camera</h1><p class="subtitle">Truyền ảnh liên tục song song GPS 20Hz · Tự động lưu ảnh định kỳ mỗi 60s & khi phát hiện buồn ngủ.</p></div>
-    <button id="saveBtn" class="btn-save" type="button">Chụp lưu ảnh ngay</button>
+    <div><div class="eyebrow">Event-Driven Drowsiness & On-Demand Camera</div><h1>Giám sát Cabin Tài Xế</h1><p class="subtitle">Chỉ gửi ảnh khi phát hiện buồn ngủ (16+ FPS tại cabin) hoặc khi Admin yêu cầu chụp tức thời.</p></div>
+    <button id="requestCaptureBtn" class="btn-capture" type="button">Yêu cầu chụp ảnh tài xế ngay</button>
   </div>
   <section class="grid">
     <article class="card">
-      <div class="card-head"><div class="card-title">Vehicle live stream</div><div id="liveBadge" class="live-badge" style="color:#64748b;background:#f8fafc;border-color:#e5e7eb"><span id="badgeDot" class="dot"></span><span id="badgeText">WAITING</span></div></div>
+      <div class="card-head"><div class="card-title">Ảnh mới nhất từ cabin</div><div id="liveBadge" class="live-badge" style="color:#64748b;background:#f8fafc;border-color:#e5e7eb"><span id="badgeDot" class="dot"></span><span id="badgeText">STANDBY</span></div></div>
       <div class="camera-wrap">
-        <div id="empty"><strong>Waiting for camera</strong>Camera will appear automatically when ESP32 uploads a frame.</div>
+        <div id="empty"><strong>Chế độ tiết kiệm 4G (Event-Driven)</strong>Ảnh sẽ tự động hiện khi phát hiện tài xế buồn ngủ hoặc khi bạn bấm nút "Yêu cầu chụp ảnh tài xế ngay".</div>
         <img id="cam" alt="Latest SmartFleet camera frame">
       </div>
       <div class="camera-footer">
-        <div class="metric">Status: <b id="mStatus">Waiting</b></div>
-        <div class="metric">Updated: <b id="mUpdated">--</b></div>
+        <div class="metric">Trạng thái: <b id="mStatus">Standby</b></div>
+        <div class="metric">Cập nhật: <b id="mUpdated">--</b></div>
         <div class="metric">Face AI: <b id="mFace">--</b></div>
         <div class="metric">PERCLOS: <b id="mPerclos">0.0%</b></div>
         <div class="metric">Nhắm mắt: <b id="mEyeMs">0 ms</b></div>
-        <div class="metric">Frame: <b id="mSize">--</b></div>
+        <div class="metric">Dung lượng: <b id="mSize">--</b></div>
       </div>
     </article>
     <aside class="side">
       <div class="card info"><h2>Thông tin chuyến & AI</h2>
         <div class="row"><span class="label">Device</span><span class="value">{device_id}</span></div>
         <div class="row"><span class="label">Trip ID</span><span id="tripId" class="value">--</span></div>
-        <div class="row"><span class="label">AI Core 1</span><span class="value">esp-dl 5-Landmark</span></div>
-        <div class="row"><span class="label">Lưu định kỳ</span><span class="value">Mỗi 60 giây + Khi buồn ngủ</span></div>
+        <div class="row"><span class="label">AI Core 1</span><span class="value">esp-dl 5-Landmark (16+ FPS)</span></div>
+        <div class="row"><span class="label">Chế độ gửi ảnh</span><span class="value">Buồn ngủ & Admin yêu cầu</span></div>
         <div class="row"><span class="label">Tổng ảnh đã lưu</span><span id="savedCount" class="value">0</span></div>
       </div>
-      <div class="card status-box"><div class="status-icon">●</div><div class="status-copy"><strong id="connectionTitle">Camera standby</strong><p id="connectionText">Waiting for the first JPEG frame from the vehicle.</p></div></div>
+      <div class="card status-box"><div class="status-icon">●</div><div class="status-copy"><strong id="connectionTitle">Event-Driven Standby</strong><p id="connectionText">ESP32 đang giám sát buồn ngủ tại cabin và chờ lệnh chụp từ Admin.</p></div></div>
       <div id="alertCard" class="card" style="display:none;border-color:#fecaca">
         <div class="card-head" style="background:#fef2f2;border-color:#fecaca"><div class="card-title" style="color:#b91c1c">Cảnh báo buồn ngủ gần nhất</div><span id="alertAge" style="font-size:12px;font-weight:700;color:#dc2626">--</span></div>
         <div style="background:#0b0f14;padding:8px"><img id="alertImg" alt="Latest drowsiness alert snapshot" style="width:100%;height:auto;border-radius:8px;display:block"></div>
@@ -3430,17 +3490,17 @@ h1{{margin:6px 0 5px;font-size:30px;letter-spacing:-.8px}} .subtitle{{margin:0;c
 
   <section class="card history-card">
     <div class="card-head">
-      <div class="card-title">Kho ảnh đã lưu (Định kỳ 60s & Phát hiện buồn ngủ)</div>
+      <div class="card-title">Kho ảnh đã lưu (Phát hiện buồn ngủ & Theo yêu cầu Admin)</div>
       <div class="tabs">
         <button class="tab active" data-filter="ALL" type="button">Tất cả</button>
         <button class="tab" data-filter="DROWSINESS_ALERT" type="button">Phát hiện buồn ngủ</button>
-        <button class="tab" data-filter="PERIODIC" type="button">Lưu định kỳ (60s)</button>
+        <button class="tab" data-filter="ADMIN_REQUEST" type="button">Theo yêu cầu Admin</button>
       </div>
     </div>
-    <div id="gallery" class="gallery"><div style="color:#64748b;font-size:13px">Chưa có ảnh lưu trữ nào. Ảnh sẽ tự động lưu mỗi 60 giây và ngay khi phát hiện buồn ngủ.</div></div>
+    <div id="gallery" class="gallery"><div style="color:#64748b;font-size:13px">Chưa có ảnh lưu trữ nào.</div></div>
   </section>
 
-  <div class="tech"><b>Kiến trúc song song:</b> Core 1 (OV3660 + AI esp-dl 16 FPS) · Core 0 (GPS 20Hz + LittleFS + A7680C 230400 baud Keep-Alive) → Azure Persistent Archive.</div>
+  <div class="tech"><b>Kiến trúc Event-Driven:</b> Core 1 chạy AI 16+ FPS phát hiện buồn ngủ tức thì tại cabin (hú còi + chớp LED) · Core 0 truyền GPS 20Hz + A7680C 115200 baud gửi ảnh sự kiện hoặc ảnh theo yêu cầu Admin.</div>
 </main>
 <script>
 const DEVICE={device_id!r};
@@ -3449,38 +3509,59 @@ const topDot=document.getElementById('topDot'), badgeDot=document.getElementById
 const badge=document.getElementById('liveBadge'), badgeText=document.getElementById('badgeText');
 const alertCard=document.getElementById('alertCard'), alertImg=document.getElementById('alertImg'), alertAge=document.getElementById('alertAge');
 const gallery=document.getElementById('gallery'), savedCount=document.getElementById('savedCount');
-let lastCaptured=null, lastAlertCaptured=null, lastHistoryCount=-1, allSnapshots=[], currentFilter='ALL';
+const reqBtn=document.getElementById('requestCaptureBtn');
+let lastCaptured=null, lastAlertCaptured=null, lastHistoryCount=-1, allSnapshots=[], currentFilter='ALL', waitingSnap=false;
 
 function ageText(iso){{
  if(!iso) return 'available';
  const ms=Date.now()-new Date(iso).getTime();
  if(!Number.isFinite(ms)) return 'available';
  const s=Math.max(0,Math.floor(ms/1000));
- if(s<2) return 'vừa xong'; if(s<60) return s+'s trước'; return Math.floor(s/60)+'p trước';
+ if(s<2) return 'vừa xong'; if(s<60) return s+'s trước'; if(s<3600) return Math.floor(s/60)+'p trước'; return Math.floor(s/3600)+'h trước';
 }}
 function fmtTime(iso){{
  if(!iso) return '--';
  const d=new Date(iso);
  return Number.isNaN(d.getTime())?iso:d.toLocaleTimeString('vi-VN')+' '+d.toLocaleDateString('vi-VN');
 }}
-function setLive(live){{
- topDot.classList.toggle('live',live); badgeDot.classList.toggle('live',live);
- badgeText.textContent=live?'LIVE':'WAITING';
- badge.style.color=live?'#16a34a':'#64748b'; badge.style.background=live?'#f0fdf4':'#f8fafc'; badge.style.borderColor=live?'#bbf7d0':'#e5e7eb';
- document.getElementById('mStatus').textContent=live?'Online':'Waiting';
- document.getElementById('connectionTitle').textContent=live?'Camera đang truyền trực tiếp':'Camera standby';
- document.getElementById('connectionText').textContent=live?'Đang nhận luồng ảnh liên tục từ '+DEVICE+'.':'Đang chờ khung hình JPEG từ xe.';
+function setBadgeState(mode, isPending){{
+ topDot.classList.toggle('live',mode==='ACTIVE');
+ badgeDot.classList.toggle('live',mode==='ACTIVE');
+ if(isPending){{
+   badgeText.textContent='CAPTURING...';
+   badge.style.color='#b45309'; badge.style.background='#fffbeb'; badge.style.borderColor='#fde68a';
+   document.getElementById('mStatus').textContent='Đang chờ chụp...';
+   document.getElementById('connectionTitle').textContent='Đang gửi lệnh chụp xuống xe';
+   document.getElementById('connectionText').textContent='Đang chờ ESP32 chụp ảnh hiện tại và tải lên (3-8s)...';
+ }}else if(mode==='ACTIVE'){{
+   badgeText.textContent='READY';
+   badge.style.color='#16a34a'; badge.style.background='#f0fdf4'; badge.style.borderColor='#bbf7d0';
+   document.getElementById('mStatus').textContent='Đã nhận ảnh';
+   document.getElementById('connectionTitle').textContent='Event-Driven Active';
+   document.getElementById('connectionText').textContent='Đã nhận ảnh từ '+DEVICE+'. Cabin vẫn đang chạy AI chống buồn ngủ 16+ FPS.';
+ }}else{{
+   badgeText.textContent='STANDBY';
+   badge.style.color='#64748b'; badge.style.background='#f8fafc'; badge.style.borderColor='#e5e7eb';
+   document.getElementById('mStatus').textContent='Standby';
+   document.getElementById('connectionTitle').textContent='Event-Driven Standby';
+   document.getElementById('connectionText').textContent='ESP32 đang giám sát buồn ngủ tại cabin và chờ lệnh chụp từ Admin.';
+ }}
+}}
+function setBtnPending(pending){{
+ waitingSnap=pending;
+ reqBtn.disabled=pending;
+ reqBtn.textContent=pending?'Đang chờ ESP32 chụp ảnh (3-8s)...':'Yêu cầu chụp ảnh tài xế ngay';
 }}
 function renderGallery(){{
- const list=currentFilter==='ALL'?allSnapshots:allSnapshots.filter(x=>x.kind===currentFilter);
+ const list=currentFilter==='ALL'?allSnapshots:allSnapshots.filter(x=>x.kind===currentFilter || (currentFilter==='ADMIN_REQUEST' && x.kind==='MANUAL'));
  if(!list.length){{
    gallery.innerHTML='<div style="color:#64748b;font-size:13px">Chưa có ảnh nào trong mục này.</div>';
    return;
  }}
  gallery.innerHTML=list.map(it=>{{
-   const isA=it.kind==='DROWSINESS_ALERT', isM=it.kind==='MANUAL';
-   const cls=isA?'alert':(isM?'manual':'periodic');
-   const label=isA?'PHÁT HIỆN BUỒN NGỦ':(isM?'CHỤP THỦ CÔNG':'LƯU ĐỊNH KỲ');
+   const isA=it.kind==='DROWSINESS_ALERT';
+   const cls=isA?'alert':'manual';
+   const label=isA?'PHÁT HIỆN BUỒN NGỦ':'THEO YÊU CẦU ADMIN';
    return `<a class="snap ${{isA?'alert':''}}" href="${{it.image_url}}" target="_blank" rel="noopener">
      <img src="${{it.image_url}}" loading="lazy" alt="${{label}}">
      <div class="snap-meta">
@@ -3508,29 +3589,29 @@ document.querySelectorAll('.tab').forEach(btn=>btn.addEventListener('click',()=>
  currentFilter=btn.dataset.filter;
  renderGallery();
 }}));
-document.getElementById('saveBtn').addEventListener('click',async()=>{{
- const btn=document.getElementById('saveBtn');
- btn.disabled=true; btn.textContent='Đang lưu...';
+reqBtn.addEventListener('click',async()=>{{
+ setBtnPending(true);
+ setBadgeState(lastCaptured?'ACTIVE':'STANDBY',true);
  try{{
-   await fetch('/api/camera/save/'+encodeURIComponent(DEVICE),{{method:'POST'}});
-   await loadHistory();
- }}catch(e){{}}
- btn.disabled=false; btn.textContent='Chụp lưu ảnh ngay';
+   await fetch('/api/camera/request/'+encodeURIComponent(DEVICE),{{method:'POST'}});
+ }}catch(e){{
+   setBtnPending(false);
+ }}
 }});
 async function refresh(){{
  const t=Date.now();
  try{{
    const r=await fetch('/api/camera/status/'+encodeURIComponent(DEVICE)+'?t='+t,{{cache:'no-store'}});
    const d=await r.json();
+   const isPending=Boolean(d.capture_requested);
+   setBtnPending(isPending);
    if(d.found){{
-     const age=d.captured_at?Date.now()-new Date(d.captured_at).getTime():0;
-     const live=!d.captured_at || age<25000;
-     setLive(live);
+     setBadgeState('ACTIVE',isPending);
      document.getElementById('tripId').textContent=d.trip_id??'--';
      document.getElementById('mSize').textContent=d.size_bytes?Math.round(d.size_bytes/1024*10)/10+' KB':'--';
      document.getElementById('mUpdated').textContent=ageText(d.captured_at);
      const faceEl=document.getElementById('mFace');
-     faceEl.textContent=d.face_detected?'Có mặt':'Đang quét';
+     faceEl.textContent=d.face_detected?'Có mặt':'Không thấy mặt';
      faceEl.style.color=d.face_detected?'#16a34a':'#64748b';
      document.getElementById('mPerclos').textContent=(d.perclos??0).toFixed(1)+'%';
      document.getElementById('mEyeMs').textContent=(d.eye_ms??0)+' ms';
@@ -3540,7 +3621,10 @@ async function refresh(){{
        preload.onload=()=>{{cam.src=preload.src;cam.style.display='block';empty.style.display='none';}};
        preload.src='/api/camera/latest/'+encodeURIComponent(DEVICE)+'?t='+t;
      }}
-   }}else{{setLive(false);cam.style.display='none';empty.style.display='block';}}
+   }}else{{
+     setBadgeState('STANDBY',isPending);
+     cam.style.display='none';empty.style.display='block';
+   }}
    if(d.alert_found){{
      alertCard.style.display='block';
      alertAge.textContent=ageText(d.alert_captured_at);
@@ -3550,8 +3634,8 @@ async function refresh(){{
      lastHistoryCount=d.history_count;
      loadHistory();
    }}
- }}catch(e){{setLive(false);document.getElementById('mStatus').textContent='Unavailable';}}
- setTimeout(refresh,280);
+ }}catch(e){{document.getElementById('mStatus').textContent='Unavailable';}}
+ setTimeout(refresh,1000);
 }}
 cam.onerror=()=>{{cam.style.display='none';empty.style.display='block';}};
 cam.onload=()=>{{cam.style.display='block';empty.style.display='none';}};

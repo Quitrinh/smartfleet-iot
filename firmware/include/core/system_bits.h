@@ -40,6 +40,9 @@
 // Đang có báo động buồn ngủ tại cabin
 #define BIT_DROWSY_ALARM_ACTIVE (1 << 8)
 
+// Admin trên Web vừa bấm nút "Yêu cầu chụp ảnh tài xế ngay" (Core 0 -> Core 1)
+#define BIT_ADMIN_CAPTURE_REQ   (1 << 9)
+
 // ============================================================
 // GLOBAL EVENT GROUP
 // ============================================================
