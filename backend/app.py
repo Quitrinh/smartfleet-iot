@@ -3284,6 +3284,68 @@ def camera_history_image(device_id, filename):
         headers={"Cache-Control": "public, max-age=86400"}
     )
 
+@app.delete("/api/camera/history/<device_id>/<filename>")
+@admin_api_required
+def camera_history_delete_one(device_id, filename):
+    device_id = _safe_camera_device_id(device_id)
+    filename = _safe_snapshot_filename(filename)
+    if not device_id or not filename:
+        return jsonify(status="error", reason="INVALID_PATH"), 400
+
+    dev_dir = os.path.join(CAMERA_HISTORY_DIR, device_id)
+    img_path = os.path.join(dev_dir, filename)
+    if os.path.isfile(img_path):
+        try:
+            os.remove(img_path)
+        except OSError:
+            pass
+
+    index_path = os.path.join(dev_dir, "index.json")
+    items = _read_json_safe(index_path)
+    if not isinstance(items, list):
+        items = []
+
+    new_items = [
+        item for item in items
+        if isinstance(item, dict) and item.get("filename") != filename
+    ]
+    os.makedirs(dev_dir, exist_ok=True)
+    _write_json_atomic(index_path, new_items)
+
+    return jsonify(
+        status="ok",
+        deleted=True,
+        filename=filename,
+        count=len(new_items)
+    ), 200
+
+@app.delete("/api/camera/history/<device_id>")
+@admin_api_required
+def camera_history_clear_all(device_id):
+    device_id = _safe_camera_device_id(device_id)
+    if not device_id:
+        return jsonify(status="error", reason="INVALID_DEVICE_ID"), 400
+
+    dev_dir = os.path.join(CAMERA_HISTORY_DIR, device_id)
+    if os.path.isdir(dev_dir):
+        for name in os.listdir(dev_dir):
+            if name.endswith(".jpg") or name.endswith(".tmp"):
+                try:
+                    os.remove(os.path.join(dev_dir, name))
+                except OSError:
+                    pass
+        _write_json_atomic(os.path.join(dev_dir, "index.json"), [])
+
+    for cached in (f"{device_id}_alert.jpg", f"{device_id}_alert.meta.json"):
+        p = os.path.join(CAMERA_DIR, cached)
+        if os.path.isfile(p):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+    return jsonify(status="ok", cleared=True, count=0), 200
+
 @app.post("/api/camera/save/<device_id>")
 @admin_api_required
 def camera_manual_save(device_id):
