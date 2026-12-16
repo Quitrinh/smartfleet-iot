@@ -50,6 +50,24 @@ struct VehicleAuthResult
     String destinationName;
 };
 
+// ============================================================
+// CARD OTP REQUEST RESULT (POST /api/device/auth/card)
+// ============================================================
+
+struct CardOtpRequestResult
+{
+    bool requestOK;
+    bool ok;
+    String reason;
+    String driverCode;
+    String driverName;
+    String deliveryChannel;
+    bool smsFallback;
+    String smsPhone;
+    String smsMessage;
+    int expiresInSec;
+};
+
 
 // ============================================================
 // TRIP START RESULT
@@ -201,6 +219,19 @@ VehicleAuthResult postVehicleAuth(
     const String &pin
 );
 
+// Quẹt thẻ RFID để server cấp OTP 6 số (FCM Push hoặc SMS dự phòng A7680C)
+CardOtpRequestResult postCardRequestOtp(
+    const String &deviceId,
+    const String &rfidUid
+);
+
+// Xác thực OTP 6 số động trên /api/device/auth/otp
+VehicleAuthResult postVehicleOtpAuth(
+    const String &deviceId,
+    const String &rfidUid,
+    const String &otp
+);
+
 
 // ============================================================
 // START TRIP
@@ -303,54 +334,4 @@ bool sendGPSSMS(
 // LEGACY GPS SMS
 // ============================================================
 
-bool sendGPSToAllPhones();
-
-
-
-// ============================================================
-// CAMERA UPLOAD RESULT
-// ============================================================
-//
-// Planned backend:
-// POST /api/camera/upload?device_id=...&trip_id=...
-//
-// Body:
-// raw JPEG bytes
-//
-// Content-Type:
-// image/jpeg
-//
-// ============================================================
-
-struct CameraUploadResult
-{
-    bool requestOK;
-    bool uploaded;
-    int httpStatus;
-    String reason;
-};
-
-
-// ============================================================
-// CAMERA JPEG UPLOAD
-// ============================================================
-
-CameraUploadResult postCameraImage(
-    const String &deviceId,
-    long tripId,
-    const uint8_t *jpegData,
-    size_t jpegLength,
-    bool isDrowsyAlert = false,
-    bool faceDetected = false,
-    float perclosPct = 0.0f,
-    uint32_t eyeClosedMs = 0,
-    bool isAdminManual = false
-);
-
-// Kiểm tra nhẹ xem Admin trên Web có đang yêu cầu chụp ảnh tức thời không
-bool checkCameraCaptureCommand(
-    const String &deviceId
-);
-
-
-#endif // GSM_H
+bool send

@@ -65,6 +65,7 @@ static void processAuthRequest(
 
     if (!net4GReady)
     {
+        resp.isCardPrecheck = req.isCardPrecheck;
         resp.networkOK = false;
         resp.granted = false;
         copyStrSafe(resp.reason, sizeof(resp.reason), "NO_4G_SIGNAL");
@@ -72,11 +73,62 @@ static void processAuthRequest(
         return;
     }
 
-    VehicleAuthResult auth = postVehicleAuth(
-        String(snap.deviceId),
-        String(req.rfidUid),
-        String(req.pin)
-    );
+    if (req.isCardPrecheck)
+    {
+        CardOtpRequestResult cardRes = postCardRequestOtp(
+            String(snap.deviceId),
+            String(req.rfidUid)
+        );
+        resp.isCardPrecheck = true;
+        if (!cardRes.requestOK)
+        {
+            consecutiveNetErrors++;
+            resp.networkOK = false;
+            resp.granted = false;
+            copyStrSafe(
+                resp.reason,
+                sizeof(resp.reason),
+                cardRes.reason.length() > 0 ? cardRes.reason : String("NET_FAIL")
+            );
+            xQueueSend(authResponseQueue, &resp, pdMS_TO_TICKS(200));
+            return;
+        }
+
+        consecutiveNetErrors = 0;
+        resp.networkOK = true;
+        resp.granted = cardRes.ok;
+        copyStrSafe(resp.reason, sizeof(resp.reason), cardRes.reason);
+        copyStrSafe(resp.deliveryChannel, sizeof(resp.deliveryChannel), cardRes.deliveryChannel);
+        copyStrSafe(resp.driverCode, sizeof(resp.driverCode), cardRes.driverCode);
+        copyStrSafe(resp.driverName, sizeof(resp.driverName), cardRes.driverName);
+
+        if (cardRes.ok && cardRes.smsFallback && cardRes.smsPhone.length() > 0 && cardRes.smsMessage.length() > 0)
+        {
+            Serial.printf("[OTP SMS] Sending fallback OTP SMS to %s...\n", cardRes.smsPhone.c_str());
+            if (!sendSMS(cardRes.smsPhone.c_str(), cardRes.smsMessage))
+            {
+                Serial.println("[OTP SMS] Fallback SMS send failed (OTP still active in App/DB)");
+            }
+        }
+
+        xQueueSend(authResponseQueue, &resp, pdMS_TO_TICKS(200));
+        return;
+    }
+
+    VehicleAuthResult auth =
+#if AUTH_USE_DYNAMIC_OTP
+        postVehicleOtpAuth(
+            String(snap.deviceId),
+            String(req.rfidUid),
+            String(req.pin)
+        );
+#else
+        postVehicleAuth(
+            String(snap.deviceId),
+            String(req.rfidUid),
+            String(req.pin)
+        );
+#endif
 
     if (!auth.requestOK)
     {
@@ -512,106 +564,4 @@ void taskGSM(void *pv)
             bool faceDetected = false;
             double lat = 0.0;
             double lng = 0.0;
-            float perclos = 0.0f;
-            uint32_t eyeMs = 0;
-
-            if (copyPublishedCameraFrame(
-                    localJpegBuf,
-                    uploadCap,
-                    jpegLen,
-                    tripId,
-                    isDrowsy,
-                    faceDetected,
-                    lat,
-                    lng,
-                    perclos,
-                    eyeMs) &&
-                tripId > 0)
-            {
-                SharedAppState snap = getAppStateSnapshot();
-                CameraUploadResult camRes = postCameraImage(
-                    String(snap.deviceId),
-                    tripId,
-                    localJpegBuf,
-                    jpegLen,
-                    false,
-                    faceDetected,
-                    perclos,
-                    eyeMs,
-                    true
-                );
-                if (!camRes.requestOK)
-                {
-                    consecutiveNetErrors++;
-                }
-                else
-                {
-                    consecutiveNetErrors = 0;
-                }
-            }
-        }
-
-        // --------------------------------------------------------
-        // 6. ƯU TIÊN 5: KIỂM TRA LỆNH CHỤP TỪ ADMIN (MỖI 8 GIÂY)
-        // --------------------------------------------------------
-        {
-            SharedAppState snap = getAppStateSnapshot();
-            if (
-                snap.tripActive &&
-                net4GReady &&
-                uxQueueMessagesWaiting(authRequestQueue) == 0 &&
-                (uint32_t)(now - lastCmdPollMs) >= CAMERA_CMD_POLL_INTERVAL_MS
-            )
-            {
-                lastCmdPollMs = now;
-                if (checkCameraCaptureCommand(String(snap.deviceId)))
-                {
-                    Serial.println("[ADMIN CMD] Capture requested -> notifying Core 1");
-                    if (systemEvents)
-                    {
-                        xEventGroupSetBits(systemEvents, BIT_ADMIN_CAPTURE_REQ);
-                    }
-                }
-            }
-        }
-
-        // QUAN TRỌNG: xClearOnExit = pdFALSE để KHÔNG tự xóa mất cờ sự kiện trước vòng lặp mới!
-        if (systemEvents)
-        {
-            xEventGroupWaitBits(
-                systemEvents,
-                BIT_NEED_SIM | BIT_DROWSY_UPLOAD_REQ | BIT_LIVE_CAM_UPLOAD_REQ,
-                pdFALSE,
-                pdFALSE,
-                pdMS_TO_TICKS(100)
-            );
-            xEventGroupClearBits(systemEvents, BIT_NEED_SIM);
-        }
-        else
-        {
-            vTaskDelay(pdMS_TO_TICKS(100));
-        }
-    }
-}
-
-bool createTaskGSM()
-{
-    BaseType_t result = xTaskCreatePinnedToCore(
-        taskGSM,
-        "taskGSM",
-        10240,  // Stack rộng cho xử lý chuỗi AT HTTPS & JSON
-        NULL,
-        2,
-        NULL,
-        0       // Pin vào Core 0 để Core 1 hoàn toàn rảnh chạy Camera + AI
-    );
-
-    if (result != pdPASS)
-    {
-        Serial.println("[ERROR] Cannot create taskGSM on Core 0");
-        return false;
-    }
-
-    Serial.println("[OK] taskGSM pinned to Core 0");
-    return true;
-}
+          

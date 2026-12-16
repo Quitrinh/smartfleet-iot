@@ -320,5 +320,4 @@ void outputDrowsyAlarmPulse()
             vTaskDelay(pdMS_TO_TICKS(40));
         }
     }
-    unlockOutput();
-}
+    unlockOutpu

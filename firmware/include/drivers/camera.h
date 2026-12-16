@@ -21,8 +21,4 @@ void releaseCameraFrameQuiet(camera_fb_t *frame);
 // Trả framebuffer về camera driver
 void releaseCameraFrame(camera_fb_t *frame);
 
-// Tự động cân chỉnh phơi sáng & khuếch đại OV3660 theo độ sáng thực tế [0..255]
-void adjustCameraLightingForLuma(float meanLuma);
-int getCameraLightingTier();
-
-#endif
+// T�

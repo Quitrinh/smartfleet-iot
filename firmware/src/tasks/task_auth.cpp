@@ -21,7 +21,8 @@
 #include "core/system_bits.h"
 #include "config/settings.h"
 
-static const uint32_t PIN_ENTRY_TIMEOUT_MS = 45000;
+static const uint32_t PIN_ENTRY_TIMEOUT_MS =
+    AUTH_USE_DYNAMIC_OTP ? AUTH_OTP_ENTRY_TIMEOUT_MS : 45000UL;
 static const uint32_t CLOUD_AUTH_TIMEOUT_MS = 50000;
 
 static void buildMaskedPin(size_t len, char *outBuf, size_t bufSize)
@@ -133,7 +134,31 @@ void taskAuth(void *pv)
                     // Xóa phản hồi cũ tồn đọng nếu có
                     xQueueReset(authResponseQueue);
 
+#if AUTH_USE_DYNAMIC_OTP
+                    AuthRequestMsg preReq = {};
+                    preReq.isCardPrecheck = true;
+                    strncpy(preReq.rfidUid, currentRfid.c_str(), sizeof(preReq.rfidUid) - 1);
+                    if (xQueueSend(authRequestQueue, &preReq, pdMS_TO_TICKS(100)) == pdTRUE)
+                    {
+                        updateCabinAuthState(
+                            CABIN_CHECKING_CLOUD,
+                            "Sending OTP...",
+                            "Please wait"
+                        );
+                        if (systemEvents)
+                        {
+                            xEventGroupSetBits(systemEvents, BIT_NEED_SIM);
+                        }
+                    }
+                    else
+                    {
+                        outputError();
+                        setCabinDisplayOverride("System Busy", "Try again", 1800);
+                        updateCabinAuthState(CABIN_WAIT_RFID, "Scan RFID", "Waiting...");
+                    }
+#else
                     updateCabinAuthState(CABIN_WAIT_PIN, "RFID OK", "Enter PIN/OTP");
+#endif
                 }
                 break;
             }
@@ -197,6 +222,7 @@ void taskAuth(void *pv)
                     }
 
                     AuthRequestMsg req = {};
+                    req.isCardPrecheck = false;
                     strncpy(req.rfidUid, currentRfid.c_str(), sizeof(req.rfidUid) - 1);
                     strncpy(req.pin, currentPin.c_str(), sizeof(req.pin) - 1);
 
@@ -250,6 +276,46 @@ void taskAuth(void *pv)
                 AuthResponseMsg resp = {};
                 if (xQueueReceive(authResponseQueue, &resp, 0) == pdTRUE)
                 {
+                    if (resp.isCardPrecheck)
+                    {
+                        if (!resp.networkOK)
+                        {
+                            outputError();
+                            setCabinDisplayOverride("Network Error", resp.reason, 2200);
+                            updateCabinAuthState(CABIN_WAIT_RFID, "Scan RFID", "Waiting...");
+                            break;
+                        }
+
+                        if (!resp.granted)
+                        {
+                            outputError();
+                            if (strcmp(resp.reason, "CARD_LOCKED_15M") == 0)
+                            {
+                                lockoutEndMs = millis() + AUTH_LOCKOUT_DURATION_MS;
+                                setCabinDisplayOverride("Card Locked!", "Wait 15 min", 2500);
+                                updateCabinAuthState(CABIN_LOCKED_OUT, "Card Locked!", "Wait 15:00");
+                            }
+                            else
+                            {
+                                setCabinDisplayOverride("Card Denied", resp.reason, 2200);
+                                updateCabinAuthState(CABIN_WAIT_RFID, "Scan RFID", "Waiting...");
+                            }
+                            break;
+                        }
+
+                        char line1[20];
+                        snprintf(
+                            line1,
+                            sizeof(line1),
+                            "OTP (%s)",
+                            resp.deliveryChannel[0] ? resp.deliveryChannel : "APP"
+                        );
+                        stateEnteredMs = millis();
+                        currentPin = "";
+                        updateCabinAuthState(CABIN_WAIT_PIN, line1, "Enter 6-dig OTP");
+                        break;
+                    }
+
                     if (!resp.networkOK)
                     {
                         Serial.print("[AUTH] Network error: ");
@@ -273,7 +339,10 @@ void taskAuth(void *pv)
 
                         outputError();
 
-                        if (failedCount >= AUTH_MAX_FAILED_ATTEMPTS)
+                        if (
+                            failedCount >= AUTH_MAX_FAILED_ATTEMPTS ||
+                            strcmp(resp.reason, "CARD_LOCKED_15M") == 0
+                        )
                         {
                             lockoutEndMs = millis() + AUTH_LOCKOUT_DURATION_MS;
                             Serial.println("[AUTH] Max failed attempts reached -> locking 15 min!");

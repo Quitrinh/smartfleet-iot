@@ -22,6 +22,12 @@ static const char *AZURE_BASE_URL =
 static const char *AUTH_URL =
     "https://smartfleet-api-dev-hdffarevhgdzbzbv.eastasia-01.azurewebsites.net/api/auth/vehicle";
 
+static const char *AUTH_CARD_URL =
+    "https://smartfleet-api-dev-hdffarevhgdzbzbv.eastasia-01.azurewebsites.net/api/device/auth/card";
+
+static const char *AUTH_OTP_URL =
+    "https://smartfleet-api-dev-hdffarevhgdzbzbv.eastasia-01.azurewebsites.net/api/device/auth/otp";
+
 static const char *START_TRIP_URL =
     "https://smartfleet-api-dev-hdffarevhgdzbzbv.eastasia-01.azurewebsites.net/api/trips/start";
 
@@ -1196,70 +1202,20 @@ static bool jsonBool(
 // VEHICLE AUTHENTICATION
 // ============================================================
 
-VehicleAuthResult postVehicleAuth(
-    const String &deviceId,
-    const String &rfidUid,
-    const String &pin)
+static VehicleAuthResult parseVehicleAuthHttp(const HTTPResult &http)
 {
     VehicleAuthResult result;
-
     result.requestOK = false;
     result.granted = false;
     result.reason = "";
-
     result.driverCode = "";
     result.fullName = "";
     result.vehicleCode = "";
-
     result.hasTrip = false;
     result.tripId = 0;
     result.tripCode = "";
     result.tripStatus = "";
     result.destinationName = "";
-
-    Serial.println();
-    Serial.println("================================");
-    Serial.println(" AZURE VEHICLE AUTH");
-    Serial.println("================================");
-
-    Serial.print("DEVICE : ");
-    Serial.println(deviceId);
-
-    Serial.print("RFID   : ");
-    Serial.println(rfidUid);
-
-    if (
-        deviceId.length() == 0 ||
-        rfidUid.length() == 0 ||
-        pin.length() == 0)
-    {
-        result.reason = "INVALID_ARGUMENT";
-        return result;
-    }
-
-    String json = "{";
-
-    json += "\"device_id\":\"";
-    json += deviceId;
-    json += "\",";
-
-    json += "\"rfid_uid\":\"";
-    json += rfidUid;
-    json += "\",";
-
-    json += "\"pin\":\"";
-    json += pin;
-    json += "\"";
-
-    json += "}";
-
-    Serial.print("[AUTH] Request length: ");
-    Serial.println(json.length());
-
-    HTTPResult http =
-        httpPostJSON(
-            AUTH_URL,
-            json);
 
     if (!http.actionReceived)
     {
@@ -1319,8 +1275,6 @@ VehicleAuthResult postVehicleAuth(
 
     // Azure returns nested objects:
     // {"driver":{...}, "trip":{...}, "vehicle":{...}}
-    // Parse each object first so fields such as trip.id/status are
-    // not confused with top-level or vehicle fields.
     const String driverObject =
         jsonObject(http.body, "driver");
 
@@ -1418,6 +1372,179 @@ VehicleAuthResult postVehicleAuth(
     Serial.println("================================");
 
     return result;
+}
+
+VehicleAuthResult postVehicleAuth(
+    const String &deviceId,
+    const String &rfidUid,
+    const String &pin)
+{
+    VehicleAuthResult result;
+
+    result.requestOK = false;
+    result.granted = false;
+    result.reason = "";
+
+    result.driverCode = "";
+    result.fullName = "";
+    result.vehicleCode = "";
+
+    result.hasTrip = false;
+    result.tripId = 0;
+    result.tripCode = "";
+    result.tripStatus = "";
+    result.destinationName = "";
+
+    Serial.println();
+    Serial.println("================================");
+    Serial.println(" AZURE VEHICLE AUTH");
+    Serial.println("================================");
+
+    Serial.print("DEVICE : ");
+    Serial.println(deviceId);
+
+    Serial.print("RFID   : ");
+    Serial.println(rfidUid);
+
+    if (
+        deviceId.length() == 0 ||
+        rfidUid.length() == 0 ||
+        pin.length() == 0)
+    {
+        result.reason = "INVALID_ARGUMENT";
+        return result;
+    }
+
+    String json = "{";
+
+    json += "\"device_id\":\"";
+    json += deviceId;
+    json += "\",";
+
+    json += "\"rfid_uid\":\"";
+    json += rfidUid;
+    json += "\",";
+
+    json += "\"pin\":\"";
+    json += pin;
+    json += "\"";
+
+    json += "}";
+
+    Serial.print("[AUTH] Request length: ");
+    Serial.println(json.length());
+
+    HTTPResult http =
+        httpPostJSON(
+            AUTH_URL,
+            json);
+
+    return parseVehicleAuthHttp(http);
+}
+
+CardOtpRequestResult postCardRequestOtp(
+    const String &deviceId,
+    const String &rfidUid)
+{
+    CardOtpRequestResult result;
+    result.requestOK = false;
+    result.ok = false;
+    result.reason = "";
+    result.driverCode = "";
+    result.driverName = "";
+    result.deliveryChannel = "";
+    result.smsFallback = false;
+    result.smsPhone = "";
+    result.smsMessage = "";
+    result.expiresInSec = 180;
+
+    Serial.println();
+    Serial.println("================================");
+    Serial.println(" AZURE CARD OTP REQUEST");
+    Serial.println("================================");
+
+    if (deviceId.length() == 0 || rfidUid.length() == 0)
+    {
+        result.reason = "INVALID_ARGUMENT";
+        return result;
+    }
+
+    String json = "{";
+    json += "\"device_id\":\"" + deviceId + "\",";
+    json += "\"rfid_uid\":\"" + rfidUid + "\"";
+    json += "}";
+
+    HTTPResult http = httpPostJSON(AUTH_CARD_URL, json);
+    if (!http.actionReceived)
+    {
+        result.reason = http.error.length() > 0 ? http.error : "HTTP_REQUEST_FAILED";
+        return result;
+    }
+    if (http.status >= 700 && http.status <= 799)
+    {
+        result.reason = "MODEM_HTTP_ERROR_" + String(http.status);
+        return result;
+    }
+
+    result.requestOK = true;
+    if (http.status < 200 || http.status >= 300)
+    {
+        String r = jsonString(http.body, "reason");
+        result.reason = r.length() > 0 ? r : ("HTTP_" + String(http.status));
+        return result;
+    }
+
+    result.ok = jsonBool(http.body, "ok", false);
+    result.reason = jsonString(http.body, "reason");
+    result.driverCode = jsonString(http.body, "driver_code");
+    result.driverName = jsonString(http.body, "driver_name");
+    result.deliveryChannel = jsonString(http.body, "delivery_channel");
+    result.smsFallback = jsonBool(http.body, "sms_fallback", false);
+    result.smsPhone = jsonString(http.body, "sms_phone");
+    result.smsMessage = jsonString(http.body, "sms_message");
+    result.expiresInSec = (int)jsonLong(http.body, "expires_in_sec", 180);
+
+    Serial.print("[OTP CARD] ok=");
+    Serial.print(result.ok ? "true" : "false");
+    Serial.print(" channel=");
+    Serial.print(result.deliveryChannel);
+    Serial.print(" reason=");
+    Serial.println(result.reason);
+
+    return result;
+}
+
+VehicleAuthResult postVehicleOtpAuth(
+    const String &deviceId,
+    const String &rfidUid,
+    const String &otp)
+{
+    VehicleAuthResult result;
+    result.requestOK = false;
+    result.granted = false;
+    result.reason = "";
+    result.hasTrip = false;
+    result.tripId = 0;
+
+    Serial.println();
+    Serial.println("================================");
+    Serial.println(" AZURE OTP VERIFY");
+    Serial.println("================================");
+
+    if (deviceId.length() == 0 || rfidUid.length() == 0 || otp.length() == 0)
+    {
+        result.reason = "INVALID_ARGUMENT";
+        return result;
+    }
+
+    String json = "{";
+    json += "\"device_id\":\"" + deviceId + "\",";
+    json += "\"rfid_uid\":\"" + rfidUid + "\",";
+    json += "\"otp\":\"" + otp + "\"";
+    json += "}";
+
+    HTTPResult http = httpPostJSON(AUTH_OTP_URL, json);
+    return parseVehicleAuthHttp(http);
 }
 
 // ============================================================
@@ -2254,221 +2381,4 @@ CameraUploadResult postCameraImage(
             }
 
             if (response.indexOf("ERROR") >= 0)
-                break;
-
-            if (response.length() > 192)
-                response.remove(0, 96);
-        }
-
-        if (dataOK || response.indexOf("ERROR") >= 0)
-            break;
-
-        delay(1);
-    }
-
-    if (!dataOK)
-    {
-        result.reason = "CAMERA_DATA_SEND_FAILED";
-        closeCameraHttpSession();
-        return result;
-    }
-
-    clearGSMBuffer();
-    gsmSerial.println("AT+HTTPACTION=1");
-
-    // Chờ kết quả HTTPACTION nhanh gọn, không nhại ra Serial để tiết kiệm thời gian
-    HTTPResult http;
-    http.actionReceived = false;
-    http.status = 0;
-    http.dataLength = 0;
-
-    String actResp;
-    actResp.reserve(96);
-    uint32_t actStart = millis();
-
-    while (millis() - actStart < 20000)
-    {
-        while (gsmSerial.available() > 0)
-        {
-            char c = gsmSerial.read();
-            actResp += c;
-
-            if (actResp.indexOf("*ATREADY") >= 0)
-            {
-                http.error = "MODEM_RESTART";
-                goto action_done;
-            }
-
-            if (actResp.indexOf("+HTTPACTION:") >= 0)
-            {
-                delay(15);
-                while (gsmSerial.available() > 0)
-                {
-                    actResp += (char)gsmSerial.read();
-                }
-
-                int st = 0;
-                int len = 0;
-                if (parseHTTPAction(actResp, st, len))
-                {
-                    http.actionReceived = true;
-                    http.status = st;
-                    http.dataLength = len;
-                    goto action_done;
-                }
-            }
-
-            if (actResp.indexOf("ERROR") >= 0)
-            {
-                http.error = "HTTPACTION_ERROR";
-                goto action_done;
-            }
-        }
-        delay(1);
-    }
-    http.error = "HTTPACTION_TIMEOUT";
-
-action_done:
-    result.httpStatus = http.status;
-
-    if (!http.actionReceived)
-    {
-        result.reason =
-            http.error.length() > 0 ? http.error : "HTTP_REQUEST_FAILED";
-        closeCameraHttpSession();
-        return result;
-    }
-
-    if (http.status >= 700 && http.status <= 799)
-    {
-        result.reason = "MODEM_HTTP_ERROR_" + String(http.status);
-        closeCameraHttpSession();
-        return result;
-    }
-
-    result.requestOK = true;
-
-    if (http.status >= 200 && http.status < 300)
-    {
-        result.uploaded = true;
-        result.reason = "OK";
-    }
-    else
-    {
-        result.uploaded = false;
-        result.reason = "HTTP_" + String(http.status);
-        closeCameraHttpSession();
-    }
-
-    Serial.printf(
-        "[CAM 4G] %uB -> HTTP %d in %lums (%s face=%d P=%.0f%%)\n",
-        (unsigned)jpegLength,
-        result.httpStatus,
-        (unsigned long)(millis() - uploadStartedAt),
-        isDrowsyAlert ? "DROWSY_ALERT" : (isAdminManual ? "ADMIN_REQ" : "SNAP"),
-        faceDetected ? 1 : 0,
-        perclosPct
-    );
-
-    return result;
-}
-
-// ============================================================
-// CHECK ADMIN ON-DEMAND CAPTURE REQUEST (GET /api/camera/command/<id>)
-// ============================================================
-
-bool checkCameraCaptureCommand(
-    const String &deviceId)
-{
-    if (deviceId.length() == 0)
-    {
-        return false;
-    }
-
-    if (!openCameraHttpSession())
-    {
-        return false;
-    }
-
-    String urlCommand =
-        "AT+HTTPPARA=\"URL\",\"" +
-        String(CAMERA_CMD_URL) +
-        deviceId +
-        "\"";
-
-    if (!sendATCommandQuiet(urlCommand.c_str(), "OK", 2000))
-    {
-        closeCameraHttpSession();
-        if (
-            !openCameraHttpSession() ||
-            !sendATCommandQuiet(urlCommand.c_str(), "OK", 2500))
-        {
-            closeCameraHttpSession();
-            return false;
-        }
-    }
-
-    clearGSMBuffer();
-    gsmSerial.println("AT+HTTPACTION=0"); // HTTP GET siêu nhẹ
-
-    HTTPResult http;
-    http.actionReceived = false;
-    http.status = 0;
-    http.dataLength = 0;
-
-    String actResp;
-    actResp.reserve(96);
-    uint32_t actStart = millis();
-
-    while (millis() - actStart < 12000)
-    {
-        while (gsmSerial.available() > 0)
-        {
-            actResp += (char)gsmSerial.read();
-
-            if (actResp.indexOf("+HTTPACTION:") >= 0)
-            {
-                delay(15);
-                while (gsmSerial.available() > 0)
-                {
-                    actResp += (char)gsmSerial.read();
-                }
-
-                int st = 0;
-                int len = 0;
-                if (parseHTTPAction(actResp, st, len))
-                {
-                    http.actionReceived = true;
-                    http.status = st;
-                    http.dataLength = len;
-                    goto cmd_done;
-                }
-            }
-
-            if (actResp.indexOf("ERROR") >= 0)
-            {
-                goto cmd_done;
-            }
-        }
-        delay(2);
-    }
-
-cmd_done:
-    if (!http.actionReceived || http.status < 200 || http.status >= 300)
-    {
-        if (!http.actionReceived || http.status >= 700)
-        {
-            closeCameraHttpSession();
-        }
-        return false;
-    }
-
-    if (http.dataLength <= 0)
-    {
-        return false;
-    }
-
-    String body = readHTTPBody(http.dataLength);
-    return jsonBool(body, "capture_requested", false);
-}
-
+                bre

@@ -36,12 +36,14 @@ enum CabinAuthState : uint8_t
 
 struct AuthRequestMsg
 {
+    bool isCardPrecheck;
     char rfidUid[32];
     char pin[12];
 };
 
 struct AuthResponseMsg
 {
+    bool isCardPrecheck;
     bool networkOK;
     bool granted;
     bool tripActivated;
@@ -49,6 +51,7 @@ struct AuthResponseMsg
     long tripId;
 
     char reason[40];
+    char deliveryChannel[16];
     char driverCode[24];
     char driverName[48];
     char vehicleCode[24];
