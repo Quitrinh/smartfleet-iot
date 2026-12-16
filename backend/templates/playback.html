@@ -93,6 +93,40 @@
             color: var(--sf-text-secondary);
             font-weight: 600;
         }
+        .sf-truck-marker {
+            position: relative;
+            width: 44px;
+            height: 44px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .sf-truck-pulse {
+            position: absolute;
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            background: rgba(37, 99, 235, 0.28);
+            animation: sfPulse 1.6s ease-out infinite;
+        }
+        .sf-truck-core {
+            position: relative;
+            width: 34px;
+            height: 34px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+            border: 2.5px solid #ffffff;
+            color: #ffffff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 14px;
+            box-shadow: 0 4px 12px rgba(15, 23, 42, 0.35);
+        }
+        @keyframes sfPulse {
+            0% { transform: scale(0.75); opacity: 0.9; }
+            100% { transform: scale(1.55); opacity: 0; }
+        }
         @media (max-width: 900px) {
             .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
             #playbackMap { height: 340px; }
@@ -126,10 +160,14 @@
             <label for="pbDate">Ngày chạy (tùy chọn)</label>
             <input id="pbDate" type="date">
         </div>
-        <div>
-            <button id="loadTrackBtn" class="refresh-button" type="button" style="width:100%">
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button id="loadTrackBtn" class="refresh-button" type="button" style="flex:1">
                 <i class="fa-solid fa-play"></i>
                 <span>Tải lộ trình</span>
+            </button>
+            <button id="simDemoBtn" class="player-btn" type="button" title="Tạo tuyến GPS mẫu để chạy thử logo xe ngay trong phòng">
+                <i class="fa-solid fa-truck-fast"></i>
+                <span>Chạy xe mẫu (Demo)</span>
             </button>
         </div>
     </section>
@@ -172,8 +210,15 @@ L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
     attribution: "&copy; OpenStreetMap"
 }).addTo(map);
 
-let routeLine = null, startMarker = null, endMarker = null, truckMarker = null;
+let routeLine = null, startMarker = null, endMarker = null, truckMarker = null, stopLayers = [];
 let trackPoints = [], currentIdx = 0, playTimer = null, isPlaying = false;
+
+const truckDivIcon = L.divIcon({
+    className: "",
+    html: '<div class="sf-truck-marker"><div class="sf-truck-pulse"></div><div class="sf-truck-core"><i class="fa-solid fa-truck-fast"></i></div></div>',
+    iconSize: [44, 44],
+    iconAnchor: [22, 22]
+});
 
 const pbVehicle = document.getElementById("pbVehicle");
 const pbTrip = document.getElementById("pbTrip");
@@ -196,7 +241,12 @@ async function initFilters() {
             vehicles.map(v => `<option value="${v.id}">${v.vehicle_code} (${v.device_id})</option>`).join("");
         pbTrip.innerHTML = `<option value="">-- Tất cả chuyến --</option>` +
             trips.map(t => `<option value="${t.id}">${t.trip_code} — ${t.vehicle_code} (${t.status})</option>`).join("");
-        if (vehicles.length) {
+
+        const urlTripId = new URLSearchParams(window.location.search).get("trip_id");
+        if (urlTripId && trips.some(t => String(t.id) === urlTripId)) {
+            pbTrip.value = urlTripId;
+            pbVehicle.value = "";
+        } else if (vehicles.length) {
             pbVehicle.value = String(vehicles[0].id);
         }
     } catch (e) {}
@@ -216,16 +266,34 @@ function showPoint(idx) {
     timeline.value = String(currentIdx);
     if (truckMarker) {
         truckMarker.setLatLng([p.latitude, p.longitude]);
+        truckMarker.setTooltipContent(`<b>${p.speed_kmh} km/h</b> · #${currentIdx + 1}/${trackPoints.length}`);
     }
     const timeStr = p.recorded_at ? new Date(p.recorded_at).toLocaleString("vi-VN") : "--";
     readout.textContent = `${currentIdx + 1}/${trackPoints.length} · ${timeStr} · ${p.speed_kmh} km/h (${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)})`;
 }
 
 function clearMapLayers() {
-    [routeLine, startMarker, endMarker, truckMarker].forEach(l => {
+    [routeLine, startMarker, endMarker, truckMarker, ...stopLayers].forEach(l => {
         if (l) map.removeLayer(l);
     });
     routeLine = startMarker = endMarker = truckMarker = null;
+    stopLayers = [];
+}
+
+async function loadTripStopsOnMap(tripId) {
+    if (!tripId) return;
+    try {
+        const res = await fetch("/api/admin/trips/" + tripId + "/stops", { credentials: "same-origin" });
+        const d = await res.json();
+        (d.stops || []).forEach(st => {
+            if (typeof st.latitude !== "number" || typeof st.longitude !== "number") return;
+            const col = st.stop_type === "ORIGIN" ? "#16a34a" : (st.stop_type === "DESTINATION" ? "#dc2626" : "#d97706");
+            const m = L.circleMarker([st.latitude, st.longitude], {
+                radius: 7, color: col, fillColor: col, fillOpacity: 0.9
+            }).bindPopup(`<b>${st.stop_type}</b>: ${st.name} (${st.status})`).addTo(map);
+            stopLayers.push(m);
+        });
+    } catch (e) {}
 }
 
 async function loadTrack() {
@@ -266,7 +334,10 @@ async function loadTrack() {
         routeLine = L.polyline(latlngs, { color: "#2563eb", weight: 4, opacity: 0.85 }).addTo(map);
         startMarker = L.circleMarker(latlngs[0], { radius: 7, color: "#16a34a", fillColor: "#22c55e", fillOpacity: 1 }).bindPopup("Điểm đầu").addTo(map);
         endMarker = L.circleMarker(latlngs[latlngs.length - 1], { radius: 7, color: "#dc2626", fillColor: "#ef4444", fillOpacity: 1 }).bindPopup("Điểm cuối").addTo(map);
-        truckMarker = L.marker(latlngs[0]).addTo(map);
+        truckMarker = L.marker(latlngs[0], { icon: truckDivIcon }).bindTooltip("0 km/h", { permanent: true, direction: "top", offset: [0, -22] }).addTo(map);
+
+        const activeTripId = pbTrip.value || String(trackPoints[0].trip_id || "");
+        if (activeTripId) loadTripStopsOnMap(activeTripId);
 
         map.fitBounds(routeLine.getBounds(), { padding: [36, 36] });
 
@@ -317,8 +388,36 @@ timeline.addEventListener("input", () => {
 });
 
 document.getElementById("loadTrackBtn").addEventListener("click", loadTrack);
+document.getElementById("simDemoBtn").addEventListener("click", async () => {
+    let targetTripId = pbTrip.value;
+    if (!targetTripId && pbTrip.options.length > 1) {
+        targetTripId = pbTrip.options[1].value;
+        pbTrip.value = targetTripId;
+    }
+    if (!targetTripId) {
+        readout.textContent = "Hãy tạo ít nhất 1 chuyến đi trước khi chạy demo!";
+        return;
+    }
+    pbVehicle.value = "";
+    pbDate.value = "";
+    readout.textContent = "Đang tạo tuyến GPS mẫu trên Azure...";
+    try {
+        const res = await fetch("/api/admin/trips/" + encodeURIComponent(targetTripId) + "/simulate-gps", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({})
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        await loadTrack();
+        startPlayback();
+    } catch (err) {
+        readout.textContent = "Lỗi tạo GPS mẫu: " + err.message;
+    }
+});
+
 initFilters().then(() => {
-    if (pbVehicle.value) loadTrack();
+    if (pbTrip.value || pbVehicle.value) loadTrack();
 });
 </script>
 <script src="{{ url_for('static', filename='js/logout.js') }}"></script>

@@ -3256,11 +3256,16 @@ def camera_history_list(device_id):
     if not isinstance(items, list):
         items = []
 
+    active_items = [x for x in items if isinstance(x, dict) and not x.get("deleted")]
+    trash_items = [x for x in items if isinstance(x, dict) and x.get("deleted")]
+
     return jsonify(
         status="ok",
         device_id=device_id,
-        count=len(items),
-        snapshots=items
+        count=len(active_items),
+        snapshots=active_items,
+        trash_count=len(trash_items),
+        trash=trash_items
     ), 200
 
 @app.get("/api/camera/history/<device_id>/<filename>")
@@ -3292,32 +3297,77 @@ def camera_history_delete_one(device_id, filename):
     if not device_id or not filename:
         return jsonify(status="error", reason="INVALID_PATH"), 400
 
+    permanent = str(request.args.get("permanent", "0")).lower() in ("1", "true", "yes")
     dev_dir = os.path.join(CAMERA_HISTORY_DIR, device_id)
-    img_path = os.path.join(dev_dir, filename)
-    if os.path.isfile(img_path):
-        try:
-            os.remove(img_path)
-        except OSError:
-            pass
-
     index_path = os.path.join(dev_dir, "index.json")
     items = _read_json_safe(index_path)
     if not isinstance(items, list):
         items = []
 
-    new_items = [
-        item for item in items
-        if isinstance(item, dict) and item.get("filename") != filename
-    ]
+    def _matches(it):
+        return isinstance(it, dict) and (
+            it.get("filename") == filename
+            or str(it.get("image_url", "")).rstrip("/").endswith("/" + filename)
+        )
+
+    if permanent:
+        img_path = os.path.join(dev_dir, filename)
+        if os.path.isfile(img_path):
+            try:
+                os.remove(img_path)
+            except OSError:
+                pass
+        new_items = [item for item in items if not _matches(item)]
+    else:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        new_items = []
+        for item in items:
+            if _matches(item):
+                item["deleted"] = True
+                item["deleted_at"] = now_iso
+            if isinstance(item, dict):
+                new_items.append(item)
+
     os.makedirs(dev_dir, exist_ok=True)
     _write_json_atomic(index_path, new_items)
 
+    active_count = sum(1 for x in new_items if not x.get("deleted"))
     return jsonify(
         status="ok",
         deleted=True,
+        permanent=permanent,
         filename=filename,
-        count=len(new_items)
+        count=active_count
     ), 200
+
+@app.post("/api/camera/history/<device_id>/<filename>/restore")
+@admin_api_required
+def camera_history_restore_one(device_id, filename):
+    device_id = _safe_camera_device_id(device_id)
+    filename = _safe_snapshot_filename(filename)
+    if not device_id or not filename:
+        return jsonify(status="error", reason="INVALID_PATH"), 400
+
+    dev_dir = os.path.join(CAMERA_HISTORY_DIR, device_id)
+    index_path = os.path.join(dev_dir, "index.json")
+    items = _read_json_safe(index_path)
+    if not isinstance(items, list):
+        items = []
+
+    restored = False
+    for item in items:
+        if isinstance(item, dict) and (
+            item.get("filename") == filename
+            or str(item.get("image_url", "")).rstrip("/").endswith("/" + filename)
+        ):
+            item["deleted"] = False
+            item.pop("deleted_at", None)
+            restored = True
+
+    os.makedirs(dev_dir, exist_ok=True)
+    _write_json_atomic(index_path, items)
+
+    return jsonify(status="ok", restored=restored, filename=filename), 200
 
 @app.delete("/api/camera/history/<device_id>")
 @admin_api_required
@@ -3326,25 +3376,56 @@ def camera_history_clear_all(device_id):
     if not device_id:
         return jsonify(status="error", reason="INVALID_DEVICE_ID"), 400
 
+    permanent = str(request.args.get("permanent", "0")).lower() in ("1", "true", "yes")
+    scope = str(request.args.get("scope", "trash" if permanent else "active")).lower()
+
     dev_dir = os.path.join(CAMERA_HISTORY_DIR, device_id)
-    if os.path.isdir(dev_dir):
-        for name in os.listdir(dev_dir):
-            if name.endswith(".jpg") or name.endswith(".tmp"):
+    index_path = os.path.join(dev_dir, "index.json")
+    items = _read_json_safe(index_path)
+    if not isinstance(items, list):
+        items = []
+
+    if permanent:
+        kept = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            should_purge = (scope == "all") or bool(item.get("deleted"))
+            if should_purge:
+                fname = _safe_snapshot_filename(item.get("filename") or "")
+                if fname:
+                    p = os.path.join(dev_dir, fname)
+                    if os.path.isfile(p):
+                        try:
+                            os.remove(p)
+                        except OSError:
+                            pass
+            else:
+                kept.append(item)
+        if os.path.isdir(dev_dir):
+            _write_json_atomic(index_path, kept)
+        new_items = kept
+    else:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        for item in items:
+            if isinstance(item, dict) and not item.get("deleted"):
+                item["deleted"] = True
+                item["deleted_at"] = now_iso
+        if os.path.isdir(dev_dir):
+            _write_json_atomic(index_path, items)
+        new_items = items
+
+    if not permanent or scope == "all":
+        for cached in (f"{device_id}_alert.jpg", f"{device_id}_alert.meta.json"):
+            p = os.path.join(CAMERA_DIR, cached)
+            if os.path.isfile(p):
                 try:
-                    os.remove(os.path.join(dev_dir, name))
+                    os.remove(p)
                 except OSError:
                     pass
-        _write_json_atomic(os.path.join(dev_dir, "index.json"), [])
 
-    for cached in (f"{device_id}_alert.jpg", f"{device_id}_alert.meta.json"):
-        p = os.path.join(CAMERA_DIR, cached)
-        if os.path.isfile(p):
-            try:
-                os.remove(p)
-            except OSError:
-                pass
-
-    return jsonify(status="ok", cleared=True, count=0), 200
+    active_count = sum(1 for x in new_items if not x.get("deleted"))
+    return jsonify(status="ok", cleared=True, permanent=permanent, count=active_count), 200
 
 @app.post("/api/camera/save/<device_id>")
 @admin_api_required
@@ -3398,7 +3479,7 @@ def camera_status(device_id):
 
     index_path = os.path.join(CAMERA_HISTORY_DIR, device_id, "index.json")
     hist = _read_json_safe(index_path)
-    history_count = len(hist) if isinstance(hist, list) else 0
+    history_count = sum(1 for x in hist if isinstance(x, dict) and not x.get("deleted")) if isinstance(hist, list) else 0
     capture_requested = _get_capture_command(device_id)
 
     if meta is None and not os.path.isfile(path):

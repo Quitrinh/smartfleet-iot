@@ -103,6 +103,33 @@
         .pill.blue { background: #dbeafe; color: #1d4ed8; }
         .pill.green { background: #dcfce7; color: #15803d; }
         .pill.amber { background: #fef3c7; color: #b45309; }
+        .sub-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+        .sub-tab {
+            border: 1px solid var(--sf-border);
+            background: #f8fafc;
+            color: var(--sf-text-secondary);
+            padding: 5px 11px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            font-family: inherit;
+        }
+        .sub-tab.active { background: #0f172a; color: #fff; border-color: #0f172a; }
+        .al-btn {
+            border: 1px solid var(--sf-border);
+            background: #fff;
+            border-radius: 7px;
+            padding: 3px 9px;
+            font-size: 11.5px;
+            font-weight: 600;
+            cursor: pointer;
+            font-family: inherit;
+        }
+        .al-btn.del { color: #dc2626; border-color: #fecaca; background: #fff5f5; }
+        .al-btn.del:hover { background: #dc2626; color: #fff; }
+        .al-btn.res { color: #15803d; border-color: #bbf7d0; background: #f0fdf4; }
+        .al-btn.res:hover { background: #16a34a; color: #fff; }
         @media (max-width: 1020px) {
             .alert-layout { grid-template-columns: 1fr; }
             #alertMap { height: 340px; }
@@ -137,9 +164,15 @@
     <section id="panel-alerts" class="rep-panel active">
         <div class="alert-layout">
             <div class="sf-card">
-                <div class="table-header">
-                    <h2>Danh sách sự kiện buồn ngủ</h2>
-                    <p>Bấm vào từng cảnh báo để định vị trên bản đồ và xem ảnh chụp cabin</p>
+                <div class="table-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+                    <div>
+                        <h2>Danh sách sự kiện buồn ngủ</h2>
+                        <p>Bấm vào từng cảnh báo để định vị trên bản đồ và xem ảnh chụp cabin</p>
+                    </div>
+                    <div class="sub-tabs">
+                        <button class="sub-tab active" data-alert-view="active" type="button">Đang hoạt động (<span id="alActiveCnt">0</span>)</button>
+                        <button class="sub-tab" data-alert-view="trash" type="button">Thùng rác (<span id="alTrashCnt">0</span>)</button>
+                    </div>
                 </div>
                 <div id="alertList" class="alert-list">
                     <div style="color:#64748b;font-size:13px">Đang tải cảnh báo...</div>
@@ -226,6 +259,16 @@ L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
     attribution: "&copy; OpenStreetMap"
 }).addTo(map);
 let alertMarkers = [];
+let cacheActiveAlerts = [], cacheTrashAlerts = [], alertView = "active";
+
+document.querySelectorAll(".sub-tab").forEach(btn => {
+    btn.addEventListener("click", () => {
+        document.querySelectorAll(".sub-tab").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        alertView = btn.dataset.alertView;
+        renderAlerts();
+    });
+});
 
 document.querySelectorAll(".rep-tab").forEach(btn => {
     btn.addEventListener("click", () => {
@@ -247,19 +290,29 @@ async function loadReports() {
             fetch("/api/admin/audit-logs", { credentials: "same-origin" }).then(r => r.json())
         ]);
 
-        renderAlerts(aRes.events || []);
+        renderAlertsData(aRes.events || [], aRes.trash || []);
         renderDriverReport(dRes.report || []);
         renderAuditLogs(auRes.logs || []);
     } catch (e) {}
 }
 
-function renderAlerts(events) {
+function renderAlertsData(activeList, trashList) {
+    cacheActiveAlerts = activeList;
+    cacheTrashAlerts = trashList;
+    document.getElementById("alActiveCnt").textContent = String(activeList.length);
+    document.getElementById("alTrashCnt").textContent = String(trashList.length);
+    renderAlerts();
+}
+
+function renderAlerts() {
+    const events = alertView === "trash" ? cacheTrashAlerts : cacheActiveAlerts;
+    const inTrash = alertView === "trash";
     const box = document.getElementById("alertList");
     alertMarkers.forEach(m => map.removeLayer(m));
     alertMarkers = [];
 
     if (!events.length) {
-        box.innerHTML = '<div style="color:#64748b;font-size:13px">Chưa có cảnh báo buồn ngủ nào được ghi nhận.</div>';
+        box.innerHTML = `<div style="color:#64748b;font-size:13px">${inTrash ? "Thùng rác cảnh báo đang trống." : "Chưa có cảnh báo buồn ngủ nào được ghi nhận."}</div>`;
         return;
     }
 
@@ -286,12 +339,20 @@ function renderAlerts(events) {
             ? `<a href="${esc(ev.image_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()"><img class="alert-thumb" src="${esc(ev.image_url)}" alt="Alert"></a>`
             : `<div class="alert-thumb">Không có ảnh</div>`;
 
+        const actionBtns = inTrash
+            ? `<button class="al-btn res" type="button" onclick="event.stopPropagation();restoreAlert(${ev.id})"><i class="fa-solid fa-rotate-left"></i> Khôi phục</button>
+               <button class="al-btn del" type="button" onclick="event.stopPropagation();deleteAlert(${ev.id}, true)"><i class="fa-solid fa-xmark"></i> Xóa hẳn</button>`
+            : `<button class="al-btn del" type="button" onclick="event.stopPropagation();deleteAlert(${ev.id}, false)"><i class="fa-solid fa-trash"></i> Xóa</button>`;
+
         return `<div class="alert-item" data-idx="${idx}">
             ${thumb}
             <div>
-                <div style="display:flex;justify-content:space-between;gap:8px;align-items:center">
+                <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap">
                     <span class="pill red">BUỒN NGỦ</span>
-                    <small style="color:#64748b">${fmtDate(ev.created_at)}</small>
+                    <div style="display:flex;gap:6px;align-items:center">
+                        <small style="color:#64748b">${fmtDate(ev.created_at)}</small>
+                        ${actionBtns}
+                    </div>
                 </div>
                 <div style="font-weight:700;margin-top:6px;font-size:13.5px">${esc(ev.driver_name || ev.driver_code || "Chưa rõ tài xế")} — ${esc(ev.vehicle_code || ev.device_id || "--")}</div>
                 <div style="color:#475569;font-size:12px;margin-top:3px">Chuyến: ${esc(ev.trip_code || "--")} · ${hasCoord ? `${ev.latitude.toFixed(5)}, ${ev.longitude.toFixed(5)}` : "Chưa có tọa độ GPS"}</div>
@@ -315,6 +376,23 @@ function renderAlerts(events) {
         });
     });
 }
+
+window.deleteAlert = async (id, perm) => {
+    if (!confirm(perm ? "Xóa vĩnh viễn cảnh báo này?" : "Chuyển cảnh báo này vào Thùng rác?")) return;
+    const r = await fetch("/api/admin/drowsiness-events/" + id + (perm ? "?permanent=1" : ""), {
+        method: "DELETE",
+        credentials: "same-origin"
+    });
+    if (r.ok) await loadReports();
+};
+
+window.restoreAlert = async (id) => {
+    const r = await fetch("/api/admin/drowsiness-events/" + id + "/restore", {
+        method: "POST",
+        credentials: "same-origin"
+    });
+    if (r.ok) await loadReports();
+};
 
 function renderDriverReport(rows) {
     const tb = document.getElementById("repDriverTbody");

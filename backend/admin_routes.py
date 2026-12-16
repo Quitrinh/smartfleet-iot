@@ -1,7 +1,7 @@
 import math
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import psycopg
 from flask import Blueprint, jsonify, render_template, request, session
@@ -32,6 +32,36 @@ def _normalize_rfid_uid(raw_uid):
 
 def _compact_rfid_uid(raw_uid):
     return re.sub(r"[^0-9A-Za-z]", "", str(raw_uid or "")).upper()
+
+
+def _ensure_deleted_alerts_table(cur):
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS deleted_drowsiness_alerts (
+            access_log_id INTEGER PRIMARY KEY,
+            deleted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+        """
+    )
+
+
+def _ensure_trip_stops_table(cur):
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS trip_stops (
+            id SERIAL PRIMARY KEY,
+            trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+            stop_order INTEGER NOT NULL DEFAULT 1,
+            stop_type TEXT NOT NULL DEFAULT 'DELIVERY',
+            name TEXT NOT NULL,
+            latitude DOUBLE PRECISION,
+            longitude DOUBLE PRECISION,
+            status TEXT NOT NULL DEFAULT 'PENDING',
+            notes TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+        """
+    )
 
 
 def _ensure_audit_table(cur):
@@ -313,6 +343,35 @@ def create_admin_blueprint(
     # RFID CARDS CRUD
     # ========================================================
 
+    @bp.get("/api/admin/rfid-cards/latest-scanned")
+    @admin_api_required
+    def admin_latest_scanned_rfid():
+        try:
+            with get_db_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT rfid_uid, reason, created_at
+                        FROM access_logs
+                        WHERE rfid_uid IS NOT NULL AND TRIM(rfid_uid) <> ''
+                        ORDER BY created_at DESC, id DESC
+                        LIMIT 1
+                        """
+                    )
+                    row = cur.fetchone()
+            if row is None:
+                return jsonify(status="ok", found=False), 200
+            return jsonify(
+                status="ok",
+                found=True,
+                rfid_uid=_normalize_rfid_uid(row["rfid_uid"]),
+                reason=row["reason"],
+                created_at=row["created_at"].isoformat() if row["created_at"] else None,
+            ), 200
+        except Exception as e:
+            print("[ADMIN LATEST RFID ERROR]", repr(e))
+            return jsonify(status="error", reason="SERVER_ERROR"), 500
+
     @bp.get("/api/admin/rfid-cards")
     @admin_api_required
     def admin_list_rfid_cards():
@@ -550,6 +609,18 @@ def create_admin_blueprint(
         origin_name = str(data.get("origin_name", "")).strip()
         destination_name = str(data.get("destination_name", "")).strip()
 
+        def _opt_float(val):
+            try:
+                return float(val) if val not in (None, "", "null") else None
+            except (TypeError, ValueError):
+                return None
+
+        origin_lat = _opt_float(data.get("origin_lat"))
+        origin_lng = _opt_float(data.get("origin_lng"))
+        dest_lat = _opt_float(data.get("dest_lat"))
+        dest_lng = _opt_float(data.get("dest_lng"))
+        raw_stops = data.get("stops") or []
+
         try:
             vehicle_id = int(data.get("vehicle_id"))
             driver_id = int(data.get("driver_id"))
@@ -562,6 +633,7 @@ def create_admin_blueprint(
         try:
             with get_db_connection() as conn:
                 with conn.cursor() as cur:
+                    _ensure_trip_stops_table(cur)
                     cur.execute(
                         """
                         INSERT INTO trips (trip_code, vehicle_id, driver_id, origin_name, destination_name, status)
@@ -571,12 +643,54 @@ def create_admin_blueprint(
                         (trip_code, vehicle_id, driver_id, origin_name, destination_name),
                     )
                     trip_id = cur.fetchone()["id"]
+
+                    order_num = 1
+                    cur.execute(
+                        """
+                        INSERT INTO trip_stops (trip_id, stop_order, stop_type, name, latitude, longitude, status)
+                        VALUES (%s, %s, 'ORIGIN', %s, %s, %s, 'ARRIVED')
+                        """,
+                        (trip_id, order_num, origin_name, origin_lat, origin_lng),
+                    )
+                    order_num += 1
+
+                    if isinstance(raw_stops, list):
+                        for st in raw_stops:
+                            if not isinstance(st, dict):
+                                continue
+                            s_name = str(st.get("name", "")).strip()
+                            if not s_name:
+                                continue
+                            cur.execute(
+                                """
+                                INSERT INTO trip_stops (trip_id, stop_order, stop_type, name, latitude, longitude, status, notes)
+                                VALUES (%s, %s, 'DELIVERY', %s, %s, %s, 'PENDING', %s)
+                                """,
+                                (
+                                    trip_id,
+                                    order_num,
+                                    s_name,
+                                    _opt_float(st.get("latitude")),
+                                    _opt_float(st.get("longitude")),
+                                    str(st.get("notes", "")).strip() or None,
+                                ),
+                            )
+                            order_num += 1
+
+                    cur.execute(
+                        """
+                        INSERT INTO trip_stops (trip_id, stop_order, stop_type, name, latitude, longitude, status)
+                        VALUES (%s, %s, 'DESTINATION', %s, %s, %s, 'PENDING')
+                        """,
+                        (trip_id, order_num, destination_name, dest_lat, dest_lng),
+                    )
+
                     _write_audit(
                         cur,
                         "CREATE",
                         "TRIP",
                         trip_id,
-                        f"{trip_code}: veh={vehicle_id}, drv={driver_id} ({origin_name} -> {destination_name})",
+                        f"{trip_code}: veh={vehicle_id}, drv={driver_id} ({origin_name} -> {destination_name}, {order_num} stops)",
                     )
                     conn.commit()
             return jsonify(status="ok", created=True, trip_id=trip_id), 201
@@ -584,6 +698,128 @@ def create_admin_blueprint(
             return jsonify(status="error", reason="DUPLICATE_TRIP_CODE", message="Mã chuyến đã tồn tại"), 409
         except Exception as e:
             print("[ADMIN CREATE TRIP ERROR]", repr(e))
+            return jsonify(status="error", reason="SERVER_ERROR"), 500
+
+    @bp.get("/api/admin/trips/<int:trip_id>/stops")
+    @admin_api_required
+    def admin_get_trip_stops(trip_id):
+        try:
+            with get_db_connection() as conn:
+                with conn.cursor() as cur:
+                    _ensure_trip_stops_table(cur)
+                    cur.execute(
+                        """
+                        SELECT id, trip_id, stop_order, stop_type, name, latitude, longitude, status, notes
+                        FROM trip_stops
+                        WHERE trip_id = %s
+                        ORDER BY stop_order ASC, id ASC
+                        """,
+                        (trip_id,),
+                    )
+                    stops = cur.fetchall()
+            return jsonify(status="ok", count=len(stops), stops=stops), 200
+        except Exception as e:
+            print("[ADMIN GET TRIP STOPS ERROR]", repr(e))
+            return jsonify(status="error", reason="SERVER_ERROR"), 500
+
+    @bp.put("/api/admin/stops/<int:stop_id>")
+    @admin_api_required
+    def admin_update_stop_status(stop_id):
+        data = request.get_json(silent=True) or {}
+        status = str(data.get("status", "")).strip().upper()
+        if status not in ("PENDING", "ARRIVED", "DELIVERED"):
+            return jsonify(status="error", reason="INVALID_STATUS"), 400
+        try:
+            with get_db_connection() as conn:
+                with conn.cursor() as cur:
+                    _ensure_trip_stops_table(cur)
+                    cur.execute(
+                        "UPDATE trip_stops SET status = %s WHERE id = %s RETURNING id, name",
+                        (status, stop_id),
+                    )
+                    row = cur.fetchone()
+                    if row is None:
+                        return jsonify(status="error", reason="STOP_NOT_FOUND"), 404
+                    _write_audit(cur, "UPDATE", "TRIP_STOP", stop_id, f"{row['name']} -> {status}")
+                    conn.commit()
+            return jsonify(status="ok", updated=True, stop_id=stop_id, status_value=status), 200
+        except Exception as e:
+            print("[ADMIN UPDATE STOP ERROR]", repr(e))
+            return jsonify(status="error", reason="SERVER_ERROR"), 500
+
+    @bp.post("/api/admin/trips/<int:trip_id>/simulate-gps")
+    @admin_api_required
+    def admin_simulate_trip_gps(trip_id):
+        try:
+            with get_db_connection() as conn:
+                with conn.cursor() as cur:
+                    _ensure_trip_stops_table(cur)
+                    cur.execute("SELECT id, trip_code, vehicle_id FROM trips WHERE id = %s", (trip_id,))
+                    trip = cur.fetchone()
+                    if trip is None:
+                        return jsonify(status="error", reason="TRIP_NOT_FOUND"), 404
+
+                    cur.execute(
+                        """
+                        SELECT latitude, longitude
+                        FROM trip_stops
+                        WHERE trip_id = %s
+                          AND latitude IS NOT NULL
+                          AND longitude IS NOT NULL
+                        ORDER BY stop_order ASC, id ASC
+                        """,
+                        (trip_id,),
+                    )
+                    db_stops = [(float(s["latitude"]), float(s["longitude"])) for s in cur.fetchall()]
+
+                    if len(db_stops) >= 2:
+                        waypoints = db_stops
+                    else:
+                        waypoints = [
+                            (10.8506, 106.7719),  # Kho Thủ Đức
+                            (10.8484, 106.7736),  # Ngã tư Thủ Đức
+                            (10.8240, 106.7625),  # Xa lộ Hà Nội
+                            (10.8087, 106.7532),  # Cầu Sài Gòn / An Phú
+                            (10.7775, 106.7764),  # Nút giao Mỹ Thủy
+                            (10.7618, 106.7945),  # Cảng Cát Lái
+                        ]
+
+                    sim_points = []
+                    steps_per_seg = 8
+                    for i in range(len(waypoints) - 1):
+                        a_lat, a_lng = waypoints[i]
+                        b_lat, b_lng = waypoints[i + 1]
+                        for step in range(steps_per_seg):
+                            t = step / float(steps_per_seg)
+                            lat = a_lat + (b_lat - a_lat) * t + math.sin(step * 0.9) * 0.00025
+                            lng = a_lng + (b_lng - a_lng) * t + math.cos(step * 0.7) * 0.00025
+                            spd = 32.0 + 14.0 * math.sin((i * steps_per_seg + step) * 0.45)
+                            sim_points.append((round(lat, 6), round(lng, 6), round(max(18.0, spd), 1)))
+                    sim_points.append((round(waypoints[-1][0], 6), round(waypoints[-1][1], 6), 0.0))
+
+                    now_utc = datetime.now(timezone.utc)
+                    total_pts = len(sim_points)
+                    for idx, (lat, lng, spd) in enumerate(sim_points):
+                        rec_at = now_utc - timedelta(seconds=(total_pts - 1 - idx) * 25)
+                        cur.execute(
+                            """
+                            INSERT INTO gps_logs (trip_id, vehicle_id, latitude, longitude, speed_kmh, satellites, recorded_at)
+                            VALUES (%s, %s, %s, %s, %s, 9, %s)
+                            """,
+                            (trip_id, trip["vehicle_id"], lat, lng, spd, rec_at),
+                        )
+
+                    _write_audit(
+                        cur,
+                        "SIMULATE",
+                        "GPS",
+                        trip_id,
+                        f"Generated {total_pts} demo GPS points for {trip['trip_code']}",
+                    )
+                    conn.commit()
+            return jsonify(status="ok", simulated=True, trip_id=trip_id, count=total_pts), 201
+        except Exception as e:
+            print("[ADMIN SIMULATE GPS ERROR]", repr(e))
             return jsonify(status="error", reason="SERVER_ERROR"), 500
 
     @bp.post("/api/admin/trips/<int:trip_id>/cancel")
@@ -741,6 +977,7 @@ def create_admin_blueprint(
         try:
             with get_db_connection() as conn:
                 with conn.cursor() as cur:
+                    _ensure_deleted_alerts_table(cur)
                     cur.execute(
                         """
                         SELECT
@@ -754,21 +991,24 @@ def create_admin_blueprint(
                             v.vehicle_code,
                             v.device_id,
                             al.trip_id,
-                            t.trip_code
+                            t.trip_code,
+                            dda.deleted_at AS deleted_at
                         FROM access_logs al
+                        LEFT JOIN deleted_drowsiness_alerts dda ON dda.access_log_id = al.id
                         LEFT JOIN driver_profiles dp ON dp.id = al.driver_id
                         LEFT JOIN users u ON u.id = dp.user_id
                         LEFT JOIN vehicles v ON v.id = al.vehicle_id
                         LEFT JOIN trips t ON t.id = al.trip_id
                         WHERE al.event = 'DROWSINESS_ALERT'
                         ORDER BY al.created_at DESC
-                        LIMIT 100
+                        LIMIT 150
                         """
                     )
                     rows = cur.fetchall()
 
                     snap_cache = {}
                     events = []
+                    trash = []
 
                     for r in rows:
                         lat = None
@@ -811,7 +1051,7 @@ def create_admin_blueprint(
                             best_diff = 120.0
                             evt_dt = r["created_at"]
                             for s in snap_cache[dev_id]:
-                                if s.get("kind") != "DROWSINESS_ALERT":
+                                if s.get("kind") != "DROWSINESS_ALERT" or s.get("deleted"):
                                     continue
                                 s_dt = _parse_iso(s.get("captured_at"))
                                 if evt_dt and s_dt:
@@ -823,7 +1063,7 @@ def create_admin_blueprint(
                                 image_url = best_snap.get("image_url")
                                 perclos = best_snap.get("perclos")
 
-                        events.append({
+                        item = {
                             "id": r["id"],
                             "driver_code": r["driver_code"],
                             "driver_name": r["driver_name"],
@@ -837,11 +1077,68 @@ def create_admin_blueprint(
                             "image_url": image_url,
                             "perclos": perclos,
                             "created_at": r["created_at"].isoformat() if r["created_at"] else None,
-                        })
+                            "deleted_at": r["deleted_at"].isoformat() if r["deleted_at"] else None,
+                        }
+                        if r["deleted_at"] is not None:
+                            trash.append(item)
+                        else:
+                            events.append(item)
 
-            return jsonify(status="ok", count=len(events), events=events), 200
+            return jsonify(
+                status="ok",
+                count=len(events),
+                events=events,
+                trash_count=len(trash),
+                trash=trash,
+            ), 200
         except Exception as e:
             print("[ADMIN DROWSINESS EVENTS ERROR]", repr(e))
+            return jsonify(status="error", reason="SERVER_ERROR"), 500
+
+    @bp.delete("/api/admin/drowsiness-events/<int:log_id>")
+    @admin_api_required
+    def admin_delete_drowsiness_event(log_id):
+        permanent = str(request.args.get("permanent", "0")).lower() in ("1", "true", "yes")
+        try:
+            with get_db_connection() as conn:
+                with conn.cursor() as cur:
+                    _ensure_deleted_alerts_table(cur)
+                    if permanent:
+                        cur.execute("DELETE FROM deleted_drowsiness_alerts WHERE access_log_id = %s", (log_id,))
+                        cur.execute(
+                            "DELETE FROM access_logs WHERE id = %s AND event = 'DROWSINESS_ALERT'",
+                            (log_id,),
+                        )
+                        _write_audit(cur, "DELETE", "DROWSY_ALERT", log_id, "Permanent delete")
+                    else:
+                        cur.execute(
+                            """
+                            INSERT INTO deleted_drowsiness_alerts (access_log_id)
+                            VALUES (%s)
+                            ON CONFLICT (access_log_id) DO NOTHING
+                            """,
+                            (log_id,),
+                        )
+                        _write_audit(cur, "TRASH", "DROWSY_ALERT", log_id, "Moved to trash")
+                    conn.commit()
+            return jsonify(status="ok", deleted=True, permanent=permanent, id=log_id), 200
+        except Exception as e:
+            print("[ADMIN DELETE ALERT ERROR]", repr(e))
+            return jsonify(status="error", reason="SERVER_ERROR"), 500
+
+    @bp.post("/api/admin/drowsiness-events/<int:log_id>/restore")
+    @admin_api_required
+    def admin_restore_drowsiness_event(log_id):
+        try:
+            with get_db_connection() as conn:
+                with conn.cursor() as cur:
+                    _ensure_deleted_alerts_table(cur)
+                    cur.execute("DELETE FROM deleted_drowsiness_alerts WHERE access_log_id = %s", (log_id,))
+                    _write_audit(cur, "RESTORE", "DROWSY_ALERT", log_id, "Restored from trash")
+                    conn.commit()
+            return jsonify(status="ok", restored=True, id=log_id), 200
+        except Exception as e:
+            print("[ADMIN RESTORE ALERT ERROR]", repr(e))
             return jsonify(status="error", reason="SERVER_ERROR"), 500
 
     @bp.get("/api/admin/reports/drivers")

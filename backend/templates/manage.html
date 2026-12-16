@@ -7,6 +7,7 @@
 
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/smartfleet-theme.css') }}">
 
     <style>
@@ -65,12 +66,78 @@
         }
         .f-group input,
         .f-group select {
+            box-sizing: border-box;
             width: 100%;
             height: 40px;
             padding: 0 12px;
             background: #f8fafc;
             font-size: 13.5px;
             color: var(--sf-text);
+        }
+        .uid-row {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+        }
+        .uid-row input {
+            flex: 1;
+            min-width: 0;
+        }
+        .btn-scan-uid {
+            height: 40px;
+            padding: 0 11px;
+            border: 1px solid #bfdbfe;
+            background: #eff6ff;
+            color: #1d4ed8;
+            border-radius: 10px;
+            font-family: inherit;
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .btn-scan-uid:hover { background: #dbeafe; }
+        .route-picker-box {
+            margin-top: 12px;
+            padding: 12px;
+            border: 1px solid var(--sf-border);
+            border-radius: 12px;
+            background: #f8fafc;
+        }
+        .route-mode-row {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+            margin-bottom: 8px;
+        }
+        .mode-chip {
+            border: 1px solid var(--sf-border);
+            background: #ffffff;
+            color: var(--sf-text-secondary);
+            border-radius: 999px;
+            padding: 4px 10px;
+            font-size: 11.5px;
+            font-weight: 600;
+            cursor: pointer;
+            font-family: inherit;
+        }
+        .mode-chip.active {
+            background: #0f172a;
+            color: #ffffff;
+            border-color: #0f172a;
+        }
+        #tripPickerMap {
+            width: 100%;
+            height: 220px;
+            border-radius: 10px;
+            border: 1px solid var(--sf-border);
+            background: #e2e8f0;
+        }
+        .stops-preview {
+            margin-top: 8px;
+            font-size: 11.5px;
+            color: var(--sf-text-secondary);
+            line-height: 1.5;
         }
         .f-actions {
             display: flex;
@@ -245,7 +312,12 @@
                 <input type="hidden" id="rfidEditId">
                 <div class="f-group">
                     <label for="rfidUid">UID thẻ RFID (Hex) *</label>
-                    <input id="rfidUid" type="text" placeholder="VD: 6B C8 99 8A" required>
+                    <div class="uid-row">
+                        <input id="rfidUid" type="text" placeholder="VD: 6B C8 99 8A" required>
+                        <button id="pullLatestRfidBtn" class="btn-scan-uid" type="button" title="Lấy UID thẻ vừa quẹt lên ESP32">
+                            <i class="fa-solid fa-wifi"></i> Lấy UID vừa quẹt
+                        </button>
+                    </div>
                 </div>
                 <div class="f-group">
                     <label for="rfidDriver">Gán cho tài xế</label>
@@ -341,6 +413,20 @@
                     <label for="tripDest">Điểm đến *</label>
                     <input id="tripDest" type="text" placeholder="VD: Cảng Cát Lái" required>
                 </div>
+                <div class="route-picker-box">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px;flex-wrap:wrap">
+                        <strong style="font-size:12px">Chọn tọa độ tuyến &amp; điểm giao</strong>
+                        <button class="mode-chip" type="button" id="presetRouteBtn"><i class="fa-solid fa-wand-magic-sparkles"></i> Tuyến mẫu TP.HCM</button>
+                    </div>
+                    <div class="route-mode-row">
+                        <button class="mode-chip active" data-pick="origin" type="button">1. Điểm đi</button>
+                        <button class="mode-chip" data-pick="stop" type="button">2. + Điểm giao</button>
+                        <button class="mode-chip" data-pick="dest" type="button">3. Điểm đến</button>
+                        <button class="mode-chip" id="clearRoutePtsBtn" type="button">Xóa điểm</button>
+                    </div>
+                    <div id="tripPickerMap"></div>
+                    <div id="stopsPreview" class="stops-preview">Bấm lên bản đồ để chọn tọa độ Điểm đi, các Điểm giao trung gian và Điểm đến.</div>
+                </div>
                 <div class="f-actions">
                     <button class="btn-primary" type="submit">Tạo chuyến (ASSIGNED)</button>
                 </div>
@@ -360,6 +446,7 @@
 
 <div id="toast" class="toast"></div>
 
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 "use strict";
 
@@ -391,6 +478,9 @@ document.querySelectorAll(".crud-tab").forEach(btn => {
         document.querySelectorAll(".crud-panel").forEach(p => p.classList.remove("active"));
         btn.classList.add("active");
         document.getElementById("panel-" + btn.dataset.tab).classList.add("active");
+        if (btn.dataset.tab === "trips" && tripPickerMap) {
+            setTimeout(() => tripPickerMap.invalidateSize(), 120);
+        }
     });
 });
 
@@ -518,8 +608,10 @@ function renderTrips() {
             <td>${esc(t.origin_name)} → ${esc(t.destination_name)}</td>
             <td>${statusPill(t.status)}</td>
             <td>
+                <a class="act-btn" href="/playback?trip_id=${t.id}" style="text-decoration:none;display:inline-block"><i class="fa-solid fa-route"></i> Playback</a>
+                <button class="act-btn" type="button" onclick="simulateTripGps(${t.id})"><i class="fa-solid fa-truck-fast"></i> GPS mẫu</button>
                 ${t.status === "IN_PROGRESS" ? `<button class="act-btn" type="button" onclick="completeTrip(${t.id})">Hoàn thành</button>` : ""}
-                ${["ASSIGNED", "READY", "IN_PROGRESS"].includes(t.status) ? `<button class="act-btn danger" type="button" onclick="cancelTrip(${t.id})">Hủy</button>` : "--"}
+                ${["ASSIGNED", "READY", "IN_PROGRESS"].includes(t.status) ? `<button class="act-btn danger" type="button" onclick="cancelTrip(${t.id})">Hủy</button>` : ""}
             </td>
         </tr>
     `).join("");
@@ -677,6 +769,118 @@ window.toggleVehicleStatus = async (id, nextStatus) => {
     } catch (err) { showToast(err.message, true); }
 };
 
+document.getElementById("pullLatestRfidBtn").addEventListener("click", async () => {
+    try {
+        const res = await apiJson("/api/admin/rfid-cards/latest-scanned");
+        if (!res.found || !res.rfid_uid) {
+            showToast("Chưa thấy lượt quẹt thẻ nào mới trên thiết bị!", true);
+            return;
+        }
+        document.getElementById("rfidUid").value = res.rfid_uid;
+        showToast("Đã lấy UID vừa quẹt: " + res.rfid_uid);
+    } catch (err) {
+        showToast("Lỗi lấy UID: " + err.message, true);
+    }
+});
+
+let pickMode = "origin";
+let routeOrigin = null, routeDest = null, routeStops = [];
+let pickerLayers = [];
+
+const tripPickerMap = L.map("tripPickerMap").setView([10.8231, 106.7600], 12);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: "&copy; OpenStreetMap"
+}).addTo(tripPickerMap);
+
+function redrawTripPicker() {
+    pickerLayers.forEach(l => tripPickerMap.removeLayer(l));
+    pickerLayers = [];
+
+    const pts = [];
+    if (routeOrigin) {
+        pts.push([routeOrigin.lat, routeOrigin.lng]);
+        pickerLayers.push(
+            L.circleMarker([routeOrigin.lat, routeOrigin.lng], { radius: 7, color: "#15803d", fillColor: "#22c55e", fillOpacity: 1 })
+                .bindPopup("Điểm xuất phát").addTo(tripPickerMap)
+        );
+    }
+    routeStops.forEach((s, i) => {
+        pts.push([s.latitude, s.longitude]);
+        pickerLayers.push(
+            L.circleMarker([s.latitude, s.longitude], { radius: 6, color: "#b45309", fillColor: "#f59e0b", fillOpacity: 1 })
+                .bindPopup(esc(s.name || ("Điểm giao #" + (i + 1)))).addTo(tripPickerMap)
+        );
+    });
+    if (routeDest) {
+        pts.push([routeDest.lat, routeDest.lng]);
+        pickerLayers.push(
+            L.circleMarker([routeDest.lat, routeDest.lng], { radius: 7, color: "#b91c1c", fillColor: "#ef4444", fillOpacity: 1 })
+                .bindPopup("Điểm đến").addTo(tripPickerMap)
+        );
+    }
+    if (pts.length >= 2) {
+        pickerLayers.push(L.polyline(pts, { color: "#2563eb", weight: 4, dashArray: "6,6" }).addTo(tripPickerMap));
+    }
+
+    const parts = [];
+    if (routeOrigin) parts.push(`<b>Đi:</b> (${routeOrigin.lat.toFixed(4)}, ${routeOrigin.lng.toFixed(4)})`);
+    if (routeStops.length) parts.push(`<b>${routeStops.length} điểm giao trung gian</b>`);
+    if (routeDest) parts.push(`<b>Đến:</b> (${routeDest.lat.toFixed(4)}, ${routeDest.lng.toFixed(4)})`);
+    document.getElementById("stopsPreview").innerHTML = parts.length
+        ? parts.join(" → ")
+        : "Bấm lên bản đồ để chọn tọa độ Điểm đi, các Điểm giao trung gian và Điểm đến.";
+}
+
+document.querySelectorAll(".mode-chip[data-pick]").forEach(btn => {
+    btn.addEventListener("click", () => {
+        document.querySelectorAll(".mode-chip[data-pick]").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        pickMode = btn.dataset.pick;
+    });
+});
+
+document.getElementById("clearRoutePtsBtn").addEventListener("click", () => {
+    routeOrigin = null;
+    routeDest = null;
+    routeStops = [];
+    redrawTripPicker();
+});
+
+document.getElementById("presetRouteBtn").addEventListener("click", () => {
+    if (!document.getElementById("tripOrigin").value.trim()) {
+        document.getElementById("tripOrigin").value = "Kho Thủ Đức";
+    }
+    if (!document.getElementById("tripDest").value.trim()) {
+        document.getElementById("tripDest").value = "Cảng Cát Lái";
+    }
+    routeOrigin = { lat: 10.8506, lng: 106.7719 };
+    routeStops = [
+        { name: "Điểm giao 1 - Xa lộ Hà Nội", latitude: 10.8087, longitude: 106.7532 },
+        { name: "Điểm giao 2 - Nút giao Mỹ Thủy", latitude: 10.7775, longitude: 106.7764 }
+    ];
+    routeDest = { lat: 10.7618, lng: 106.7945 };
+    redrawTripPicker();
+    tripPickerMap.fitBounds([[10.8506, 106.7719], [10.7618, 106.7945]], { padding: [24, 24] });
+    showToast("Đã nạp tuyến mẫu Kho Thủ Đức → Cảng Cát Lái (2 điểm giao)!");
+});
+
+tripPickerMap.on("click", e => {
+    const { lat, lng } = e.latlng;
+    if (pickMode === "origin") {
+        routeOrigin = { lat, lng };
+    } else if (pickMode === "dest") {
+        routeDest = { lat, lng };
+    } else {
+        const idx = routeStops.length + 1;
+        const name = prompt("Tên điểm giao hàng #" + idx + ":", "Điểm giao #" + idx);
+        if (name !== null) {
+            routeStops.push({ name: name.trim() || ("Điểm giao #" + idx), latitude: lat, longitude: lng });
+        }
+    }
+    redrawTripPicker();
+});
+
 document.getElementById("tripForm").addEventListener("submit", async e => {
     e.preventDefault();
     const body = {
@@ -684,15 +888,30 @@ document.getElementById("tripForm").addEventListener("submit", async e => {
         vehicle_id: Number(document.getElementById("tripVehicle").value),
         driver_id: Number(document.getElementById("tripDriver").value),
         origin_name: document.getElementById("tripOrigin").value.trim(),
-        destination_name: document.getElementById("tripDest").value.trim()
+        destination_name: document.getElementById("tripDest").value.trim(),
+        origin_lat: routeOrigin ? routeOrigin.lat : null,
+        origin_lng: routeOrigin ? routeOrigin.lng : null,
+        dest_lat: routeDest ? routeDest.lat : null,
+        dest_lng: routeDest ? routeDest.lng : null,
+        stops: routeStops
     };
     try {
         await apiJson("/api/admin/trips", { method: "POST", body: JSON.stringify(body) });
-        showToast("Đã tạo & phân công chuyến đi!");
+        showToast("Đã tạo & phân công chuyến đi kèm lộ trình!");
         document.getElementById("tripForm").reset();
+        routeOrigin = null; routeDest = null; routeStops = [];
+        redrawTripPicker();
         await loadAll();
     } catch (err) { showToast(err.message, true); }
 });
+
+window.simulateTripGps = async id => {
+    try {
+        const res = await apiJson("/api/admin/trips/" + id + "/simulate-gps", { method: "POST", body: JSON.stringify({}) });
+        showToast("Đã tạo " + res.count + " điểm GPS mẫu! Bấm Playback để xem xe chạy.");
+        await loadAll();
+    } catch (err) { showToast(err.message, true); }
+};
 
 window.completeTrip = async id => {
     try {

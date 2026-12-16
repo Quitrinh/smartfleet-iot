@@ -350,6 +350,24 @@
             border-color: #dc2626;
         }
 
+        .snap-restore {
+            border: 1px solid #bbf7d0;
+            background: #f0fdf4;
+            color: #15803d;
+            border-radius: 7px;
+            padding: 3px 8px;
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+            font-family: inherit;
+        }
+
+        .snap-restore:hover {
+            background: #16a34a;
+            color: #ffffff;
+            border-color: #16a34a;
+        }
+
         .tag {
             display: inline-block;
             padding: 3px 9px;
@@ -485,6 +503,7 @@
                     <button class="tab active" data-filter="ALL" type="button">Tất cả</button>
                     <button class="tab" data-filter="DROWSINESS_ALERT" type="button">Phát hiện buồn ngủ</button>
                     <button class="tab" data-filter="ADMIN_REQUEST" type="button">Theo yêu cầu Admin</button>
+                    <button class="tab" data-filter="TRASH" type="button">Thùng rác (<span id="trashCount">0</span>)</button>
                 </div>
                 <button id="clearHistoryBtn" class="btn-danger-outline" type="button">
                     <i class="fa-solid fa-trash-can"></i>
@@ -508,9 +527,9 @@ const cam = document.getElementById('cam'), empty = document.getElementById('emp
 const topDot = document.getElementById('topDot'), badgeDot = document.getElementById('badgeDot');
 const badge = document.getElementById('liveBadge'), badgeText = document.getElementById('badgeText');
 const alertCard = document.getElementById('alertCard'), alertImg = document.getElementById('alertImg'), alertAge = document.getElementById('alertAge');
-const gallery = document.getElementById('gallery'), savedCount = document.getElementById('savedCount');
+const gallery = document.getElementById('gallery'), savedCount = document.getElementById('savedCount'), trashCountEl = document.getElementById('trashCount');
 const reqBtn = document.getElementById('requestCaptureBtn'), clearBtn = document.getElementById('clearHistoryBtn');
-let lastCaptured = null, lastAlertCaptured = null, lastHistoryCount = -1, allSnapshots = [], currentFilter = 'ALL', waitingSnap = false;
+let lastCaptured = null, lastAlertCaptured = null, lastHistoryCount = -1, allSnapshots = [], trashSnapshots = [], currentFilter = 'ALL', waitingSnap = false;
 
 function ageText(iso) {
     if (!iso) return 'available';
@@ -568,19 +587,36 @@ function setBtnPending(pending) {
 }
 
 function renderGallery() {
-    clearBtn.disabled = allSnapshots.length === 0;
-    const list = currentFilter === 'ALL'
-        ? allSnapshots
-        : allSnapshots.filter(x => x.kind === currentFilter || (currentFilter === 'ADMIN_REQUEST' && x.kind === 'MANUAL'));
+    const inTrash = currentFilter === 'TRASH';
+    clearBtn.disabled = inTrash ? (trashSnapshots.length === 0) : (allSnapshots.length === 0);
+    clearBtn.innerHTML = inTrash
+        ? '<i class="fa-solid fa-trash-can"></i><span>Dọn thùng rác</span>'
+        : '<i class="fa-solid fa-trash-can"></i><span>Xóa tất cả</span>';
+
+    const list = inTrash
+        ? trashSnapshots
+        : (currentFilter === 'ALL'
+            ? allSnapshots
+            : allSnapshots.filter(x => x.kind === currentFilter || (currentFilter === 'ADMIN_REQUEST' && x.kind === 'MANUAL')));
+
     if (!list.length) {
-        gallery.innerHTML = '<div style="color:#64748b;font-size:13px">Chưa có ảnh nào trong mục này.</div>';
+        gallery.innerHTML = `<div style="color:#64748b;font-size:13px">${inTrash ? 'Thùng rác đang trống.' : 'Chưa có ảnh nào trong mục này.'}</div>`;
         return;
     }
+
     gallery.innerHTML = list.map(it => {
         const isA = it.kind === 'DROWSINESS_ALERT';
         const cls = isA ? 'alert' : 'manual';
         const label = isA ? 'PHÁT HIỆN BUỒN NGỦ' : 'THEO YÊU CẦU ADMIN';
         const fname = it.filename || (it.image_url ? it.image_url.split('/').pop().split('?')[0] : '');
+        const actions = fname
+            ? (inTrash
+                ? `<div style="display:flex;gap:4px">
+                       <button class="snap-restore" type="button" data-filename="${fname}"><i class="fa-solid fa-rotate-left"></i> Khôi phục</button>
+                       <button class="snap-del" type="button" data-filename="${fname}" data-perm="1"><i class="fa-solid fa-xmark"></i> Xóa hẳn</button>
+                   </div>`
+                : `<button class="snap-del" type="button" data-filename="${fname}"><i class="fa-solid fa-trash"></i> Xóa</button>`)
+            : '';
         return `<div class="snap ${isA ? 'alert' : ''}">
             <a href="${it.image_url}" target="_blank" rel="noopener">
                 <img src="${it.image_url}" loading="lazy" alt="${label}">
@@ -588,7 +624,7 @@ function renderGallery() {
             <div class="snap-meta">
                 <div class="snap-top-row">
                     <span class="tag ${cls}">${label}</span>
-                    ${fname ? `<button class="snap-del" type="button" data-filename="${fname}"><i class="fa-solid fa-trash"></i> Xóa</button>` : ''}
+                    ${actions}
                 </div>
                 <div style="font-weight:700;margin-bottom:3px">${fmtTime(it.captured_at)}</div>
                 <div style="color:#64748b">Trip #${it.trip_id || '--'} · P:${it.perclos ?? 0}% · ${Math.round((it.size_bytes || 0) / 1024 * 10) / 10}KB</div>
@@ -598,15 +634,38 @@ function renderGallery() {
 }
 
 gallery.addEventListener('click', async (e) => {
+    const restoreBtn = e.target.closest('.snap-restore');
+    if (restoreBtn) {
+        const filename = restoreBtn.dataset.filename;
+        if (!filename) return;
+        restoreBtn.disabled = true;
+        try {
+            const r = await fetch('/api/camera/history/' + encodeURIComponent(DEVICE) + '/' + encodeURIComponent(filename) + '/restore', {
+                method: 'POST'
+            });
+            if (r.ok) {
+                await loadHistory();
+                lastHistoryCount = allSnapshots.length;
+            }
+        } catch (err) {
+            restoreBtn.disabled = false;
+        }
+        return;
+    }
+
     const delBtn = e.target.closest('.snap-del');
     if (!delBtn) return;
     const filename = delBtn.dataset.filename;
-    if (!filename || !confirm('Xóa ảnh này khỏi kho lưu trữ?')) return;
+    const isPerm = delBtn.dataset.perm === '1';
+    if (!filename) return;
+    const msg = isPerm
+        ? 'Xóa vĩnh viễn ảnh này? Không thể khôi phục sau khi xóa hẳn.'
+        : 'Chuyển ảnh này vào Thùng rác? (Bạn có thể khôi phục lại bất cứ lúc nào)';
+    if (!confirm(msg)) return;
     delBtn.disabled = true;
     try {
-        const r = await fetch('/api/camera/history/' + encodeURIComponent(DEVICE) + '/' + encodeURIComponent(filename), {
-            method: 'DELETE'
-        });
+        const url = '/api/camera/history/' + encodeURIComponent(DEVICE) + '/' + encodeURIComponent(filename) + (isPerm ? '?permanent=1' : '');
+        const r = await fetch(url, { method: 'DELETE' });
         if (r.ok) {
             await loadHistory();
             lastHistoryCount = allSnapshots.length;
@@ -617,20 +676,24 @@ gallery.addEventListener('click', async (e) => {
 });
 
 clearBtn.addEventListener('click', async () => {
-    if (!allSnapshots.length) return;
-    if (!confirm('Xóa toàn bộ ảnh đã lưu của thiết bị ' + DEVICE + '?')) return;
+    const inTrash = currentFilter === 'TRASH';
+    if (inTrash && !trashSnapshots.length) return;
+    if (!inTrash && !allSnapshots.length) return;
+    const msg = inTrash
+        ? 'Xóa vĩnh viễn toàn bộ ảnh trong Thùng rác?'
+        : 'Chuyển toàn bộ ảnh hiện có vào Thùng rác?';
+    if (!confirm(msg)) return;
     clearBtn.disabled = true;
     try {
-        const r = await fetch('/api/camera/history/' + encodeURIComponent(DEVICE), {
-            method: 'DELETE'
-        });
+        const url = '/api/camera/history/' + encodeURIComponent(DEVICE) + (inTrash ? '?permanent=1&scope=trash' : '');
+        const r = await fetch(url, { method: 'DELETE' });
         if (r.ok) {
-            allSnapshots = [];
-            lastHistoryCount = 0;
-            savedCount.textContent = '0';
-            alertCard.style.display = 'none';
-            lastAlertCaptured = null;
-            renderGallery();
+            await loadHistory();
+            lastHistoryCount = allSnapshots.length;
+            if (!inTrash) {
+                alertCard.style.display = 'none';
+                lastAlertCaptured = null;
+            }
         }
     } catch (err) {
         clearBtn.disabled = false;
@@ -643,7 +706,9 @@ async function loadHistory() {
         const d = await r.json();
         if (d.status === 'ok') {
             allSnapshots = d.snapshots || [];
+            trashSnapshots = d.trash || [];
             savedCount.textContent = allSnapshots.length;
+            trashCountEl.textContent = trashSnapshots.length;
             renderGallery();
         }
     } catch (e) {}
