@@ -13,11 +13,15 @@
     <style>
         .filter-bar {
             padding: 18px 20px;
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            display: flex;
+            flex-direction: column;
             gap: 14px;
-            align-items: end;
             margin-bottom: 20px;
+        }
+        .filter-inputs {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 14px;
         }
         .filter-bar label {
             display: block;
@@ -28,11 +32,29 @@
         }
         .filter-bar select,
         .filter-bar input {
+            box-sizing: border-box;
             width: 100%;
             height: 40px;
             padding: 0 12px;
             background: #f8fafc;
             font-size: 13.5px;
+        }
+        .filter-actions {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            padding-top: 4px;
+            border-top: 1px solid var(--sf-border-soft);
+        }
+        .filter-actions .refresh-button,
+        .filter-actions .player-btn {
+            height: 40px;
+            padding: 0 16px;
+            white-space: nowrap;
+        }
+        #clearTrackBtn {
+            margin-left: auto;
         }
         .summary-grid {
             display: grid;
@@ -131,6 +153,10 @@
             .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
             #playbackMap { height: 340px; }
         }
+        @media (max-width: 780px) {
+            .filter-inputs { grid-template-columns: 1fr; }
+            #clearTrackBtn { margin-left: 0; }
+        }
     </style>
 </head>
 <body>
@@ -148,20 +174,22 @@
     </header>
 
     <section class="sf-card filter-bar">
-        <div>
-            <label for="pbVehicle">Phương tiện</label>
-            <select id="pbVehicle"><option value="">-- Tất cả xe --</option></select>
+        <div class="filter-inputs">
+            <div>
+                <label for="pbVehicle">Phương tiện</label>
+                <select id="pbVehicle"><option value="">-- Tất cả xe --</option></select>
+            </div>
+            <div>
+                <label for="pbTrip">Chuyến đi (tùy chọn)</label>
+                <select id="pbTrip"><option value="">-- Tất cả chuyến --</option></select>
+            </div>
+            <div>
+                <label for="pbDate">Ngày chạy (tùy chọn)</label>
+                <input id="pbDate" type="date">
+            </div>
         </div>
-        <div>
-            <label for="pbTrip">Chuyến đi (tùy chọn)</label>
-            <select id="pbTrip"><option value="">-- Tất cả chuyến --</option></select>
-        </div>
-        <div>
-            <label for="pbDate">Ngày chạy (tùy chọn)</label>
-            <input id="pbDate" type="date">
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button id="loadTrackBtn" class="refresh-button" type="button" style="flex:1">
+        <div class="filter-actions">
+            <button id="loadTrackBtn" class="refresh-button" type="button">
                 <i class="fa-solid fa-play"></i>
                 <span>Tải lộ trình</span>
             </button>
