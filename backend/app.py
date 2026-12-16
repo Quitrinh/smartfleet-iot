@@ -3562,6 +3562,18 @@ app.register_blueprint(
     )
 )
 
+try:
+    from driver_routes import create_driver_blueprint
+except ImportError:
+    from backend.driver_routes import create_driver_blueprint
+
+app.register_blueprint(
+    create_driver_blueprint(
+        get_db_connection=get_db_connection,
+        secret_key=app.secret_key,
+    )
+)
+
 
 # ============================================================
 # LOCAL RUN
