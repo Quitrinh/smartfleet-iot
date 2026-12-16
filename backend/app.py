@@ -3549,6 +3549,19 @@ app.register_blueprint(
     )
 )
 
+try:
+    from otp_routes import create_otp_blueprint
+except ImportError:
+    from backend.otp_routes import create_otp_blueprint
+
+app.register_blueprint(
+    create_otp_blueprint(
+        get_db_connection=get_db_connection,
+        admin_api_required=admin_api_required,
+        write_access_log=write_access_log,
+    )
+)
+
 
 # ============================================================
 # LOCAL RUN

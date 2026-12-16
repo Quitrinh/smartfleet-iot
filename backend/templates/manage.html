@@ -276,6 +276,10 @@
                     <input id="drvEmail" type="email" placeholder="driver@smartfleet.local">
                 </div>
                 <div class="f-group">
+                    <label for="drvPhone">Số điện thoại nhận OTP SMS</label>
+                    <input id="drvPhone" type="tel" placeholder="VD: +84912345678 hoặc 0912345678">
+                </div>
+                <div class="f-group">
                     <label for="drvPin">Mã PIN cabin (4-8 số, bỏ trống nếu giữ nguyên khi sửa)</label>
                     <input id="drvPin" type="password" inputmode="numeric" placeholder="VD: 1234">
                 </div>
@@ -297,8 +301,8 @@
             <div class="table-header"><h2>Danh sách tài xế</h2><p>Gồm trạng thái PIN và thẻ RFID đang gán</p></div>
             <div class="tbl-wrap">
                 <table>
-                    <thead><tr><th>Mã</th><th>Họ tên</th><th>Thẻ RFID</th><th>PIN</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
-                    <tbody id="drvTbody"><tr><td colspan="6">Đang tải...</td></tr></tbody>
+                    <thead><tr><th>Mã</th><th>Họ tên</th><th>SĐT / Kênh OTP</th><th>Thẻ RFID</th><th>PIN</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+                    <tbody id="drvTbody"><tr><td colspan="7">Đang tải...</td></tr></tbody>
                 </table>
             </div>
         </div>
@@ -532,13 +536,17 @@ function populateSelects() {
 function renderDrivers() {
     const tb = document.getElementById("drvTbody");
     if (!cacheDrivers.length) {
-        tb.innerHTML = `<tr><td colspan="6">Chưa có tài xế nào.</td></tr>`;
+        tb.innerHTML = `<tr><td colspan="7">Chưa có tài xế nào.</td></tr>`;
         return;
     }
     tb.innerHTML = cacheDrivers.map(d => `
         <tr>
             <td><strong>${esc(d.driver_code)}</strong></td>
             <td>${esc(d.full_name)}</td>
+            <td>
+                ${d.phone ? `<code>${esc(d.phone)}</code>` : "<span style='color:#94a3b8'>Chưa có SĐT</span>"}
+                ${d.has_fcm ? " <span class='pill info'>FCM</span>" : ""}
+            </td>
             <td>${d.rfid_uids ? `<code>${esc(d.rfid_uids)}</code>` : "<span style='color:#94a3b8'>Chưa gán</span>"}</td>
             <td>${d.has_pin ? "<span class='pill ok'>Đã cài</span>" : "<span class='pill warn'>Chưa có</span>"}</td>
             <td>${statusPill(d.status)}</td>
@@ -623,6 +631,7 @@ window.editDriver = id => {
     document.getElementById("drvEditId").value = d.id;
     document.getElementById("drvCode").value = d.driver_code;
     document.getElementById("drvName").value = d.full_name;
+    document.getElementById("drvPhone").value = d.phone || "";
     document.getElementById("drvPin").value = "";
     document.getElementById("drvStatus").value = d.status;
     document.getElementById("drvEmailWrap").style.display = "none";
@@ -639,6 +648,7 @@ document.getElementById("drvResetBtn").addEventListener("click", () => {
 document.getElementById("driverForm").addEventListener("submit", async e => {
     e.preventDefault();
     const editId = document.getElementById("drvEditId").value;
+    const phone = document.getElementById("drvPhone").value.trim();
     const body = {
         driver_code: document.getElementById("drvCode").value.trim(),
         full_name: document.getElementById("drvName").value.trim(),
@@ -647,12 +657,20 @@ document.getElementById("driverForm").addEventListener("submit", async e => {
         status: document.getElementById("drvStatus").value
     };
     try {
+        let savedId = editId ? Number(editId) : null;
         if (editId) {
             await apiJson("/api/admin/drivers/" + editId, { method: "PUT", body: JSON.stringify(body) });
             showToast("Đã cập nhật tài xế!");
         } else {
-            await apiJson("/api/admin/drivers", { method: "POST", body: JSON.stringify(body) });
+            const res = await apiJson("/api/admin/drivers", { method: "POST", body: JSON.stringify(body) });
+            savedId = res.driver_id;
             showToast("Đã tạo tài xế mới!");
+        }
+        if (savedId && phone) {
+            await apiJson("/api/admin/drivers/" + savedId + "/contact", {
+                method: "PUT",
+                body: JSON.stringify({ phone })
+            });
         }
         document.getElementById("drvResetBtn").click();
         await loadAll();

@@ -22,6 +22,8 @@ env/
 .env.*
 secrets.h
 credentials.h
+*firebase-adminsdk*.json
+firebase-service-account*.json
 
 # Android
 .gradle/

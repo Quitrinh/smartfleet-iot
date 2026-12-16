@@ -162,6 +162,16 @@ def create_admin_blueprint(
                 with conn.cursor() as cur:
                     cur.execute(
                         """
+                        CREATE TABLE IF NOT EXISTS driver_contact_devices (
+                            driver_id INTEGER PRIMARY KEY REFERENCES driver_profiles(id) ON DELETE CASCADE,
+                            phone TEXT,
+                            fcm_token TEXT,
+                            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                        )
+                        """
+                    )
+                    cur.execute(
+                        """
                         SELECT
                             dp.id,
                             dp.driver_code,
@@ -170,12 +180,15 @@ def create_admin_blueprint(
                             u.email,
                             u.status,
                             (p.pin_hash IS NOT NULL AND p.pin_hash <> '') AS has_pin,
+                            dcd.phone,
+                            (dcd.fcm_token IS NOT NULL AND dcd.fcm_token <> '') AS has_fcm,
                             STRING_AGG(r.uid, ', ' ORDER BY r.id) AS rfid_uids
                         FROM driver_profiles dp
                         JOIN users u ON u.id = dp.user_id
                         LEFT JOIN driver_pins p ON p.driver_id = dp.id
+                        LEFT JOIN driver_contact_devices dcd ON dcd.driver_id = dp.id
                         LEFT JOIN rfid_cards r ON r.driver_id = dp.id
-                        GROUP BY dp.id, dp.driver_code, u.id, u.full_name, u.email, u.status, p.pin_hash
+                        GROUP BY dp.id, dp.driver_code, u.id, u.full_name, u.email, u.status, p.pin_hash, dcd.phone, dcd.fcm_token
                         ORDER BY dp.id ASC
                         """
                     )

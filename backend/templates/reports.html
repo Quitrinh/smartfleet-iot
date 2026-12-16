@@ -157,6 +157,7 @@
     <div class="rep-tabs">
         <button class="rep-tab active" data-tab="alerts" type="button"><i class="fa-solid fa-triangle-exclamation"></i> Cảnh báo buồn ngủ</button>
         <button class="rep-tab" data-tab="drivers" type="button"><i class="fa-solid fa-chart-line"></i> Báo cáo theo tài xế</button>
+        <button class="rep-tab" data-tab="otp" type="button"><i class="fa-solid fa-key"></i> OTP &amp; Khóa thẻ</button>
         <button class="rep-tab" data-tab="audit" type="button"><i class="fa-solid fa-clipboard-list"></i> Nhật ký Admin</button>
     </div>
 
@@ -214,7 +215,55 @@
         </div>
     </section>
 
-    <!-- TAB 3: AUDIT LOGS -->
+    <!-- TAB 3: OTP & CARD LOCKOUTS -->
+    <section id="panel-otp" class="rep-panel">
+        <div id="fcmStatusCard" class="sf-card" style="padding:14px 18px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+            <div><span class="pill blue">Firebase FCM HTTP v1: Đang kiểm tra...</span></div>
+            <div style="font-size:13px;color:var(--sf-muted)">Chế độ gửi song song: App (FCM) + SIM tài xế (SMS A7680C)</div>
+        </div>
+
+        <div id="liveOtpBanner" class="sf-card" style="display:none;padding:16px 20px;margin-bottom:18px;border-color:#93c5fd;background:#eff6ff">
+            <strong style="color:#1d4ed8;display:block;margin-bottom:6px"><i class="fa-solid fa-key"></i> Mã OTP đang có hiệu lực (chế độ test / không cần FCM):</strong>
+            <div id="liveOtpList" style="font-size:14px;font-weight:700;color:#0f172a"></div>
+        </div>
+
+        <div class="sf-card" style="margin-bottom:20px">
+            <div class="table-header">
+                <h2>Thẻ RFID đang bị khóa tạm (sai OTP 3 lần → khóa 15 phút)</h2>
+                <p>Admin có thể mở khóa ngay lập tức nếu tài xế bấm nhầm</p>
+            </div>
+            <div class="tbl-wrap">
+                <table>
+                    <thead><tr><th>UID (Compact)</th><th>Lý do</th><th>Mở khóa tự động lúc</th><th>Thao tác</th></tr></thead>
+                    <tbody id="lockoutTbody"><tr><td colspan="4">Không có thẻ nào bị khóa.</td></tr></tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="sf-card">
+            <div class="table-header">
+                <h2>Lịch sử cấp phát OTP 6 số (hạn 3 phút, lưu Hash)</h2>
+                <p>Theo dõi kênh gửi (FCM Push / SMS A7680C / App) và số lần nhập sai</p>
+            </div>
+            <div class="tbl-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Thời gian</th>
+                            <th>Tài xế</th>
+                            <th>Xe</th>
+                            <th>Kênh gửi</th>
+                            <th>Số lần sai</th>
+                            <th>Trạng thái</th>
+                        </tr>
+                    </thead>
+                    <tbody id="otpTbody"><tr><td colspan="6">Đang tải...</td></tr></tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <!-- TAB 4: AUDIT LOGS -->
     <section id="panel-audit" class="rep-panel">
         <div class="sf-card">
             <div class="table-header">
@@ -284,15 +333,17 @@ document.querySelectorAll(".rep-tab").forEach(btn => {
 
 async function loadReports() {
     try {
-        const [aRes, dRes, auRes] = await Promise.all([
+        const [aRes, dRes, auRes, otpRes] = await Promise.all([
             fetch("/api/admin/drowsiness-events", { credentials: "same-origin" }).then(r => r.json()),
             fetch("/api/admin/reports/drivers", { credentials: "same-origin" }).then(r => r.json()),
-            fetch("/api/admin/audit-logs", { credentials: "same-origin" }).then(r => r.json())
+            fetch("/api/admin/audit-logs", { credentials: "same-origin" }).then(r => r.json()),
+            fetch("/api/admin/otp-logs", { credentials: "same-origin" }).then(r => r.json())
         ]);
 
         renderAlertsData(aRes.events || [], aRes.trash || []);
         renderDriverReport(dRes.report || []);
         renderAuditLogs(auRes.logs || []);
+        renderOtpTab(otpRes || {});
     } catch (e) {}
 }
 
@@ -432,6 +483,71 @@ function renderAuditLogs(logs) {
         `;
     }).join("");
 }
+
+function renderOtpTab(data) {
+    const fcmCard = document.getElementById("fcmStatusCard");
+    const fs = data.firebase_status || {};
+    if (fcmCard) {
+        if (fs.configured) {
+            fcmCard.innerHTML = `
+                <div><span class="pill green"><i class="fa-solid fa-fire"></i> Firebase FCM HTTP v1: Đã kết nối (${esc(fs.project_id || "smartfleet")})</span></div>
+                <div style="font-size:13px;color:var(--sf-muted)">Chế độ gửi song song: App (FCM) + SIM tài xế (SMS A7680C)</div>
+            `;
+        } else {
+            fcmCard.innerHTML = `
+                <div><span class="pill amber"><i class="fa-solid fa-triangle-exclamation"></i> Firebase FCM HTTP v1: Chưa cấu hình</span></div>
+                <div style="font-size:13px;color:var(--sf-muted)">Thêm biến <code>FIREBASE_SERVICE_ACCOUNT_JSON</code> trên Azure App Service (hiện vẫn gửi SMS A7680C + Live Preview bình thường)</div>
+            `;
+        }
+    }
+
+    const live = data.live_otps || [];
+    const banner = document.getElementById("liveOtpBanner");
+    if (live.length) {
+        banner.style.display = "block";
+        document.getElementById("liveOtpList").innerHTML = live.map(o => {
+            const sec = Math.max(0, Math.round((new Date(o.expires_at).getTime() - Date.now()) / 1000));
+            return `<div>• ${esc(o.driver_code)} (${esc(o.vehicle_code)}) → Mã OTP: <code style="font-size:18px;background:#fff;padding:2px 8px;border-radius:6px;border:1px solid #bfdbfe">${esc(o.otp_code)}</code> · Kênh: ${esc(o.channel)} · Còn ${sec}s</div>`;
+        }).join("");
+    } else {
+        banner.style.display = "none";
+    }
+
+    const locks = data.lockouts || [];
+    const ltb = document.getElementById("lockoutTbody");
+    ltb.innerHTML = locks.length ? locks.map(lk => `
+        <tr>
+            <td><code>${esc(lk.rfid_compact)}</code></td>
+            <td><span class="pill red">${esc(lk.reason)}</span></td>
+            <td><small>${fmtDate(lk.locked_until)}</small></td>
+            <td><button class="al-btn res" type="button" onclick="unlockRfidCard('${esc(lk.rfid_compact)}')"><i class="fa-solid fa-unlock"></i> Mở khóa ngay</button></td>
+        </tr>
+    `).join("") : '<tr><td colspan="4">Không có thẻ nào bị khóa.</td></tr>';
+
+    const logs = data.logs || [];
+    const otb = document.getElementById("otpTbody");
+    otb.innerHTML = logs.length ? logs.map(o => {
+        const cls = o.status === "USED" ? "green" : (o.status === "LOCKED" ? "red" : (o.status === "PENDING" ? "blue" : "amber"));
+        return `
+            <tr>
+                <td><small>${fmtDate(o.created_at)}</small></td>
+                <td><strong>${esc(o.driver_code || "--")}</strong> ${esc(o.driver_name || "")}</td>
+                <td>${esc(o.vehicle_code || o.device_id || "--")}</td>
+                <td><span class="pill blue">${esc(o.delivery_channel)}</span></td>
+                <td>${o.attempts}/${o.max_attempts}</td>
+                <td><span class="pill ${cls}">${esc(o.status)}</span></td>
+            </tr>
+        `;
+    }).join("") : '<tr><td colspan="6">Chưa có yêu cầu OTP nào.</td></tr>';
+}
+
+window.unlockRfidCard = async (compact) => {
+    const r = await fetch("/api/admin/rfid-lockouts/" + encodeURIComponent(compact), {
+        method: "DELETE",
+        credentials: "same-origin"
+    });
+    if (r.ok) await loadReports();
+};
 
 document.getElementById("refreshReportsBtn").addEventListener("click", loadReports);
 loadReports();
