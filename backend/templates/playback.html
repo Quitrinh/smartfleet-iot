@@ -169,6 +169,10 @@
                 <i class="fa-solid fa-truck-fast"></i>
                 <span>Chạy xe mẫu (Demo)</span>
             </button>
+            <button id="clearTrackBtn" class="player-btn" type="button" style="color:#dc2626;border-color:#fecaca;background:#fff5f5" title="Xóa các điểm GPS nhiễu/cũ theo bộ lọc hiện tại">
+                <i class="fa-solid fa-trash-can"></i>
+                <span>Xóa hành trình cũ</span>
+            </button>
         </div>
     </section>
 
@@ -388,6 +392,41 @@ timeline.addEventListener("input", () => {
 });
 
 document.getElementById("loadTrackBtn").addEventListener("click", loadTrack);
+document.getElementById("clearTrackBtn").addEventListener("click", async () => {
+    const q = new URLSearchParams();
+    if (pbVehicle.value) q.set("vehicle_id", pbVehicle.value);
+    if (pbTrip.value) q.set("trip_id", pbTrip.value);
+    if (pbDate.value) q.set("date", pbDate.value);
+    if (!pbVehicle.value && !pbTrip.value) {
+        readout.textContent = "Hãy chọn phương tiện hoặc chuyến đi cần xóa hành trình cũ!";
+        return;
+    }
+    if (!confirm("Xóa toàn bộ điểm GPS cũ theo bộ lọc đang chọn? Hành động này không thể hoàn tác.")) return;
+    stopPlayback();
+    try {
+        const res = await fetch("/api/admin/track?" + q.toString(), {
+            method: "DELETE",
+            credentials: "same-origin"
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.message || d.reason || "HTTP " + res.status);
+
+        trackPoints = [];
+        clearMapLayers();
+        document.getElementById("kKm").textContent = "0 km";
+        document.getElementById("kDur").textContent = "0 phút";
+        document.getElementById("kMaxSpd").textContent = "0 km/h";
+        document.getElementById("kCount").textContent = "0";
+        timeline.value = "0";
+        timeline.max = "0";
+        timeline.disabled = true;
+        playPauseBtn.disabled = true;
+        resetBtn.disabled = true;
+        readout.textContent = `Đã xóa ${d.deleted_count ?? 0} điểm GPS cũ!`;
+    } catch (err) {
+        readout.textContent = "Lỗi xóa GPS: " + err.message;
+    }
+});
 document.getElementById("simDemoBtn").addEventListener("click", async () => {
     let targetTripId = pbTrip.value;
     if (!targetTripId && pbTrip.options.length > 1) {

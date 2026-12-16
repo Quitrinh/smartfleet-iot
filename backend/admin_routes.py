@@ -750,6 +750,8 @@ def create_admin_blueprint(
     @bp.post("/api/admin/trips/<int:trip_id>/simulate-gps")
     @admin_api_required
     def admin_simulate_trip_gps(trip_id):
+        data = request.get_json(silent=True) or {}
+        replace_old = bool(data.get("replace", True))
         try:
             with get_db_connection() as conn:
                 with conn.cursor() as cur:
@@ -758,6 +760,9 @@ def create_admin_blueprint(
                     trip = cur.fetchone()
                     if trip is None:
                         return jsonify(status="error", reason="TRIP_NOT_FOUND"), 404
+
+                    if replace_old:
+                        cur.execute("DELETE FROM gps_logs WHERE trip_id = %s", (trip_id,))
 
                     cur.execute(
                         """
@@ -858,6 +863,60 @@ def create_admin_blueprint(
     # ========================================================
     # ROUTE PLAYBACK API
     # ========================================================
+
+    @bp.delete("/api/admin/track")
+    @admin_api_required
+    def admin_delete_track():
+        vehicle_id_raw = request.args.get("vehicle_id")
+        trip_id_raw = request.args.get("trip_id")
+        date_str = str(request.args.get("date", "")).strip()
+
+        conditions = []
+        params = []
+
+        if vehicle_id_raw:
+            try:
+                conditions.append("vehicle_id = %s")
+                params.append(int(vehicle_id_raw))
+            except ValueError:
+                return jsonify(status="error", reason="INVALID_VEHICLE_ID"), 400
+
+        if trip_id_raw:
+            try:
+                conditions.append("trip_id = %s")
+                params.append(int(trip_id_raw))
+            except ValueError:
+                return jsonify(status="error", reason="INVALID_TRIP_ID"), 400
+
+        if date_str:
+            try:
+                datetime.strptime(date_str, "%Y-%m-%d")
+                conditions.append("(recorded_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = %s::date")
+                params.append(date_str)
+            except ValueError:
+                return jsonify(status="error", reason="INVALID_DATE"), 400
+
+        if not vehicle_id_raw and not trip_id_raw:
+            return jsonify(status="error", reason="FILTER_REQUIRED", message="Cần chọn phương tiện hoặc chuyến đi để xóa GPS"), 400
+
+        where_sql = " AND ".join(conditions)
+        try:
+            with get_db_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(f"DELETE FROM gps_logs WHERE {where_sql}", tuple(params))
+                    deleted_count = cur.rowcount or 0
+                    _write_audit(
+                        cur,
+                        "DELETE",
+                        "GPS_TRACK",
+                        trip_id_raw or vehicle_id_raw,
+                        f"Deleted {deleted_count} GPS logs (veh={vehicle_id_raw}, trip={trip_id_raw}, date={date_str or 'ALL'})",
+                    )
+                    conn.commit()
+            return jsonify(status="ok", deleted=True, deleted_count=deleted_count), 200
+        except Exception as e:
+            print("[ADMIN DELETE TRACK ERROR]", repr(e))
+            return jsonify(status="error", reason="SERVER_ERROR"), 500
 
     @bp.get("/api/admin/track")
     @admin_api_required
