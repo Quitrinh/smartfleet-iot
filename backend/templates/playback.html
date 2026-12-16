@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Xem lại lộ trình | SmartFleet</title>
+
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/smartfleet-theme.css') }}">
+
+    <style>
+        .filter-bar {
+            padding: 18px 20px;
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 14px;
+            align-items: end;
+            margin-bottom: 20px;
+        }
+        .filter-bar label {
+            display: block;
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--sf-text-secondary);
+            margin-bottom: 6px;
+        }
+        .filter-bar select,
+        .filter-bar input {
+            width: 100%;
+            height: 40px;
+            padding: 0 12px;
+            background: #f8fafc;
+            font-size: 13.5px;
+        }
+        .summary-grid {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 16px;
+            margin-bottom: 20px;
+        }
+        .summary-card {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .map-card {
+            overflow: hidden;
+        }
+        #playbackMap {
+            width: 100%;
+            height: 480px;
+            background: #e2e8f0;
+        }
+        .player-bar {
+            padding: 16px 20px;
+            border-top: 1px solid var(--sf-border);
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            flex-wrap: wrap;
+            background: #ffffff;
+        }
+        .player-btn {
+            height: 38px;
+            padding: 0 14px;
+            border-radius: 9px;
+            border: 1px solid var(--sf-border);
+            background: #ffffff;
+            color: var(--sf-text);
+            font-family: inherit;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .player-btn.primary {
+            background: var(--sf-primary);
+            border-color: var(--sf-primary);
+            color: #ffffff;
+        }
+        .player-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        #timeline {
+            flex: 1;
+            min-width: 180px;
+            accent-color: var(--sf-primary);
+        }
+        .player-readout {
+            font-size: 12.5px;
+            color: var(--sf-text-secondary);
+            font-weight: 600;
+        }
+        @media (max-width: 900px) {
+            .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            #playbackMap { height: 340px; }
+        }
+    </style>
+</head>
+<body>
+
+{% set active_page = 'playback' %}
+{% include '_sidebar.html' %}
+
+<main class="main-content">
+    <header class="page-header">
+        <div>
+            <p class="page-eyebrow">Route History &amp; Playback</p>
+            <h1>Xem lại lộ trình theo ngày</h1>
+            <p>Chọn phương tiện, ngày hoặc chuyến đi để phát lại quỹ đạo di chuyển và vận tốc trên bản đồ.</p>
+        </div>
+    </header>
+
+    <section class="sf-card filter-bar">
+        <div>
+            <label for="pbVehicle">Phương tiện</label>
+            <select id="pbVehicle"><option value="">-- Tất cả xe --</option></select>
+        </div>
+        <div>
+            <label for="pbTrip">Chuyến đi (tùy chọn)</label>
+            <select id="pbTrip"><option value="">-- Tất cả chuyến --</option></select>
+        </div>
+        <div>
+            <label for="pbDate">Ngày chạy (tùy chọn)</label>
+            <input id="pbDate" type="date">
+        </div>
+        <div>
+            <button id="loadTrackBtn" class="refresh-button" type="button" style="width:100%">
+                <i class="fa-solid fa-play"></i>
+                <span>Tải lộ trình</span>
+            </button>
+        </div>
+    </section>
+
+    <section class="summary-grid">
+        <div class="summary-card"><span>Tổng quãng đường</span><strong id="kKm">0 km</strong></div>
+        <div class="summary-card"><span>Thời lượng ghi nhận</span><strong id="kDur">0 phút</strong></div>
+        <div class="summary-card"><span>Tốc độ tối đa</span><strong id="kMaxSpd">0 km/h</strong></div>
+        <div class="summary-card"><span>Số điểm GPS</span><strong id="kCount">0</strong></div>
+    </section>
+
+    <section class="sf-card map-card">
+        <div id="playbackMap"></div>
+        <div class="player-bar">
+            <button id="playPauseBtn" class="player-btn primary" type="button" disabled>
+                <i class="fa-solid fa-play"></i> Phát
+            </button>
+            <button id="resetBtn" class="player-btn" type="button" disabled>
+                <i class="fa-solid fa-backward-fast"></i> Đầu tuyến
+            </button>
+            <select id="speedSelect" style="height:38px;padding:0 10px;border-radius:9px;border:1px solid var(--sf-border)">
+                <option value="1">1x</option>
+                <option value="2">2x</option>
+                <option value="5" selected>5x</option>
+                <option value="10">10x</option>
+            </select>
+            <input id="timeline" type="range" min="0" max="0" value="0" disabled>
+            <span id="readout" class="player-readout">Chưa tải lộ trình</span>
+        </div>
+    </section>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+"use strict";
+
+const map = L.map("playbackMap").setView([10.8231, 106.6297], 12);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: "&copy; OpenStreetMap"
+}).addTo(map);
+
+let routeLine = null, startMarker = null, endMarker = null, truckMarker = null;
+let trackPoints = [], currentIdx = 0, playTimer = null, isPlaying = false;
+
+const pbVehicle = document.getElementById("pbVehicle");
+const pbTrip = document.getElementById("pbTrip");
+const pbDate = document.getElementById("pbDate");
+const timeline = document.getElementById("timeline");
+const playPauseBtn = document.getElementById("playPauseBtn");
+const resetBtn = document.getElementById("resetBtn");
+const speedSelect = document.getElementById("speedSelect");
+const readout = document.getElementById("readout");
+
+async function initFilters() {
+    try {
+        const [vRes, tRes] = await Promise.all([
+            fetch("/api/vehicles", { credentials: "same-origin" }).then(r => r.json()),
+            fetch("/api/trips", { credentials: "same-origin" }).then(r => r.json())
+        ]);
+        const vehicles = vRes.vehicles || [];
+        const trips = tRes.trips || [];
+        pbVehicle.innerHTML = `<option value="">-- Chọn phương tiện --</option>` +
+            vehicles.map(v => `<option value="${v.id}">${v.vehicle_code} (${v.device_id})</option>`).join("");
+        pbTrip.innerHTML = `<option value="">-- Tất cả chuyến --</option>` +
+            trips.map(t => `<option value="${t.id}">${t.trip_code} — ${t.vehicle_code} (${t.status})</option>`).join("");
+        if (vehicles.length) {
+            pbVehicle.value = String(vehicles[0].id);
+        }
+    } catch (e) {}
+}
+
+function stopPlayback() {
+    isPlaying = false;
+    clearInterval(playTimer);
+    playTimer = null;
+    playPauseBtn.innerHTML = '<i class="fa-solid fa-play"></i> Phát';
+}
+
+function showPoint(idx) {
+    if (!trackPoints.length) return;
+    currentIdx = Math.max(0, Math.min(idx, trackPoints.length - 1));
+    const p = trackPoints[currentIdx];
+    timeline.value = String(currentIdx);
+    if (truckMarker) {
+        truckMarker.setLatLng([p.latitude, p.longitude]);
+    }
+    const timeStr = p.recorded_at ? new Date(p.recorded_at).toLocaleString("vi-VN") : "--";
+    readout.textContent = `${currentIdx + 1}/${trackPoints.length} · ${timeStr} · ${p.speed_kmh} km/h (${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)})`;
+}
+
+function clearMapLayers() {
+    [routeLine, startMarker, endMarker, truckMarker].forEach(l => {
+        if (l) map.removeLayer(l);
+    });
+    routeLine = startMarker = endMarker = truckMarker = null;
+}
+
+async function loadTrack() {
+    stopPlayback();
+    const q = new URLSearchParams();
+    if (pbVehicle.value) q.set("vehicle_id", pbVehicle.value);
+    if (pbTrip.value) q.set("trip_id", pbTrip.value);
+    if (pbDate.value) q.set("date", pbDate.value);
+    if (!q.toString()) {
+        readout.textContent = "Hãy chọn phương tiện hoặc chuyến đi!";
+        return;
+    }
+
+    readout.textContent = "Đang tải dữ liệu GPS...";
+    try {
+        const res = await fetch("/api/admin/track?" + q.toString(), { credentials: "same-origin" });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.message || d.reason || "HTTP " + res.status);
+
+        trackPoints = d.points || [];
+        const s = d.summary || {};
+        document.getElementById("kKm").textContent = (s.total_km ?? 0) + " km";
+        document.getElementById("kDur").textContent = (s.duration_min ?? 0) + " phút";
+        document.getElementById("kMaxSpd").textContent = (s.max_speed_kmh ?? 0) + " km/h";
+        document.getElementById("kCount").textContent = String(trackPoints.length);
+
+        clearMapLayers();
+
+        if (!trackPoints.length) {
+            timeline.disabled = true;
+            playPauseBtn.disabled = true;
+            resetBtn.disabled = true;
+            readout.textContent = "Không có dữ liệu GPS trong khoảng đã chọn.";
+            return;
+        }
+
+        const latlngs = trackPoints.map(p => [p.latitude, p.longitude]);
+        routeLine = L.polyline(latlngs, { color: "#2563eb", weight: 4, opacity: 0.85 }).addTo(map);
+        startMarker = L.circleMarker(latlngs[0], { radius: 7, color: "#16a34a", fillColor: "#22c55e", fillOpacity: 1 }).bindPopup("Điểm đầu").addTo(map);
+        endMarker = L.circleMarker(latlngs[latlngs.length - 1], { radius: 7, color: "#dc2626", fillColor: "#ef4444", fillOpacity: 1 }).bindPopup("Điểm cuối").addTo(map);
+        truckMarker = L.marker(latlngs[0]).addTo(map);
+
+        map.fitBounds(routeLine.getBounds(), { padding: [36, 36] });
+
+        timeline.min = "0";
+        timeline.max = String(trackPoints.length - 1);
+        timeline.disabled = false;
+        playPauseBtn.disabled = false;
+        resetBtn.disabled = false;
+        showPoint(0);
+    } catch (err) {
+        readout.textContent = "Lỗi: " + err.message;
+    }
+}
+
+function startPlayback() {
+    if (!trackPoints.length) return;
+    if (currentIdx >= trackPoints.length - 1) currentIdx = 0;
+    isPlaying = true;
+    playPauseBtn.innerHTML = '<i class="fa-solid fa-pause"></i> Tạm dừng';
+    const intervalMs = Math.max(40, Math.round(500 / Number(speedSelect.value || 1)));
+    clearInterval(playTimer);
+    playTimer = setInterval(() => {
+        if (currentIdx >= trackPoints.length - 1) {
+            stopPlayback();
+            return;
+        }
+        showPoint(currentIdx + 1);
+    }, intervalMs);
+}
+
+playPauseBtn.addEventListener("click", () => {
+    if (isPlaying) stopPlayback();
+    else startPlayback();
+});
+
+resetBtn.addEventListener("click", () => {
+    stopPlayback();
+    showPoint(0);
+});
+
+speedSelect.addEventListener("change", () => {
+    if (isPlaying) startPlayback();
+});
+
+timeline.addEventListener("input", () => {
+    stopPlayback();
+    showPoint(Number(timeline.value));
+});
+
+document.getElementById("loadTrackBtn").addEventListener("click", loadTrack);
+initFilters().then(() => {
+    if (pbVehicle.value) loadTrack();
+});
+</script>
+<script src="{{ url_for('static', filename='js/logout.js') }}"></script>
+</body>
+</html>

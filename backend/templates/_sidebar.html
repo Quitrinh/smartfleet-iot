@@ -65,7 +65,15 @@
             <span>Chuyến đi</span>
         </a>
 
-        <span class="sf-nav-label">Giám sát Live</span>
+        <a
+            href="/admin/manage"
+            class="sf-nav-link{% if active_page == 'manage' %} active{% endif %}"
+        >
+            <i class="fa-solid fa-sliders"></i>
+            <span>Quản lý CRUD</span>
+        </a>
+
+        <span class="sf-nav-label">Giám sát &amp; Báo cáo</span>
 
         <a
             href="/tracking"
@@ -76,11 +84,27 @@
         </a>
 
         <a
+            href="/playback"
+            class="sf-nav-link{% if active_page == 'playback' %} active{% endif %}"
+        >
+            <i class="fa-solid fa-clock-rotate-left"></i>
+            <span>Xem lại lộ trình</span>
+        </a>
+
+        <a
             href="/camera/{{ device_id if device_id is defined and device_id else 'TRUCK_001' }}"
             class="sf-nav-link{% if active_page == 'camera' %} active{% endif %}"
         >
             <i class="fa-solid fa-video"></i>
             <span>Camera cabin</span>
+        </a>
+
+        <a
+            href="/reports"
+            class="sf-nav-link{% if active_page == 'reports' %} active{% endif %}"
+        >
+            <i class="fa-solid fa-chart-column"></i>
+            <span>Cảnh báo &amp; Báo cáo</span>
         </a>
     </nav>
 

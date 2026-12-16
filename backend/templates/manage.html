@@ -1,0 +1,719 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quản lý CRUD | SmartFleet</title>
+
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/smartfleet-theme.css') }}">
+
+    <style>
+        .crud-tabs {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-bottom: 20px;
+        }
+        .crud-tab {
+            border: 1px solid var(--sf-border);
+            background: #ffffff;
+            color: var(--sf-text-secondary);
+            padding: 10px 16px;
+            border-radius: 10px;
+            font-family: inherit;
+            font-size: 13.5px;
+            font-weight: 600;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .crud-tab.active {
+            background: var(--sf-primary);
+            color: #ffffff;
+            border-color: var(--sf-primary);
+            box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+        }
+        .crud-panel {
+            display: none;
+        }
+        .crud-panel.active {
+            display: grid;
+            grid-template-columns: minmax(300px, 370px) minmax(0, 1fr);
+            gap: 20px;
+            align-items: start;
+        }
+        .form-card {
+            padding: 20px;
+        }
+        .form-card h3 {
+            margin: 0 0 14px;
+            font-size: 16px;
+            font-weight: 700;
+        }
+        .f-group {
+            margin-bottom: 14px;
+        }
+        .f-group label {
+            display: block;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: var(--sf-text-secondary);
+            margin-bottom: 6px;
+        }
+        .f-group input,
+        .f-group select {
+            width: 100%;
+            height: 40px;
+            padding: 0 12px;
+            background: #f8fafc;
+            font-size: 13.5px;
+            color: var(--sf-text);
+        }
+        .f-actions {
+            display: flex;
+            gap: 10px;
+            margin-top: 16px;
+        }
+        .btn-primary {
+            flex: 1;
+            height: 40px;
+            border: 0;
+            border-radius: 10px;
+            background: var(--sf-primary);
+            color: #ffffff;
+            font-family: inherit;
+            font-size: 13.5px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .btn-primary:hover {
+            background: var(--sf-primary-hover);
+        }
+        .btn-ghost {
+            height: 40px;
+            padding: 0 14px;
+            border: 1px solid var(--sf-border);
+            border-radius: 10px;
+            background: #ffffff;
+            color: var(--sf-text-secondary);
+            font-family: inherit;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .tbl-wrap {
+            overflow-x: auto;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        th, td {
+            padding: 13px 16px;
+            text-align: left;
+            border-bottom: 1px solid var(--sf-border-soft);
+            font-size: 13px;
+        }
+        .pill {
+            display: inline-flex;
+            align-items: center;
+            padding: 3px 10px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 700;
+        }
+        .pill.ok { background: #dcfce7; color: #15803d; }
+        .pill.warn { background: #fef3c7; color: #b45309; }
+        .pill.bad { background: #fee2e2; color: #b91c1c; }
+        .pill.info { background: #dbeafe; color: #1d4ed8; }
+        .act-btn {
+            border: 1px solid var(--sf-border);
+            background: #ffffff;
+            color: var(--sf-text);
+            border-radius: 8px;
+            padding: 5px 10px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            font-family: inherit;
+            margin-right: 4px;
+        }
+        .act-btn:hover { background: #f1f5f9; }
+        .act-btn.danger { color: #dc2626; border-color: #fecaca; background: #fff5f5; }
+        .act-btn.danger:hover { background: #dc2626; color: #ffffff; }
+        .toast {
+            position: fixed;
+            bottom: 24px;
+            right: 24px;
+            z-index: 2000;
+            padding: 12px 18px;
+            border-radius: 10px;
+            background: #0f172a;
+            color: #ffffff;
+            font-size: 13.5px;
+            font-weight: 600;
+            box-shadow: 0 12px 30px rgba(15, 23, 42, 0.25);
+            display: none;
+        }
+        .toast.show { display: block; }
+        .toast.err { background: #dc2626; }
+        @media (max-width: 1050px) {
+            .crud-panel.active { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+
+{% set active_page = 'manage' %}
+{% include '_sidebar.html' %}
+
+<main class="main-content">
+    <header class="page-header">
+        <div>
+            <p class="page-eyebrow">Admin CRUD Console</p>
+            <h1>Quản lý dữ liệu hệ thống</h1>
+            <p>Thêm, sửa, khóa tài xế, gán/thu hồi thẻ RFID, phương tiện và phân công chuyến đi trực tiếp.</p>
+        </div>
+        <button id="refreshAllBtn" class="refresh-button" type="button">
+            <i class="fa-solid fa-rotate"></i>
+            <span>Tải lại tất cả</span>
+        </button>
+    </header>
+
+    <div class="crud-tabs">
+        <button class="crud-tab active" data-tab="drivers" type="button"><i class="fa-solid fa-id-card"></i> Tài xế</button>
+        <button class="crud-tab" data-tab="rfid" type="button"><i class="fa-solid fa-credit-card"></i> Thẻ RFID</button>
+        <button class="crud-tab" data-tab="vehicles" type="button"><i class="fa-solid fa-truck"></i> Phương tiện</button>
+        <button class="crud-tab" data-tab="trips" type="button"><i class="fa-solid fa-route"></i> Phân công chuyến đi</button>
+    </div>
+
+    <!-- TAB 1: DRIVERS -->
+    <section id="panel-drivers" class="crud-panel active">
+        <div class="sf-card form-card">
+            <h3 id="drvFormTitle">Thêm tài xế mới</h3>
+            <form id="driverForm">
+                <input type="hidden" id="drvEditId">
+                <div class="f-group">
+                    <label for="drvCode">Mã tài xế *</label>
+                    <input id="drvCode" type="text" placeholder="VD: DRV_002" required>
+                </div>
+                <div class="f-group">
+                    <label for="drvName">Họ và tên *</label>
+                    <input id="drvName" type="text" placeholder="VD: Nguyễn Văn B" required>
+                </div>
+                <div class="f-group" id="drvEmailWrap">
+                    <label for="drvEmail">Email (tùy chọn)</label>
+                    <input id="drvEmail" type="email" placeholder="driver@smartfleet.local">
+                </div>
+                <div class="f-group">
+                    <label for="drvPin">Mã PIN cabin (4-8 số, bỏ trống nếu giữ nguyên khi sửa)</label>
+                    <input id="drvPin" type="password" inputmode="numeric" placeholder="VD: 1234">
+                </div>
+                <div class="f-group">
+                    <label for="drvStatus">Trạng thái</label>
+                    <select id="drvStatus">
+                        <option value="ACTIVE">ACTIVE (Hoạt động)</option>
+                        <option value="LOCKED">LOCKED (Khóa tạm)</option>
+                        <option value="DISABLED">DISABLED (Ngừng hoạt động)</option>
+                    </select>
+                </div>
+                <div class="f-actions">
+                    <button class="btn-primary" type="submit" id="drvSubmitBtn">Lưu tài xế</button>
+                    <button class="btn-ghost" type="button" id="drvResetBtn">Hủy sửa</button>
+                </div>
+            </form>
+        </div>
+        <div class="sf-card">
+            <div class="table-header"><h2>Danh sách tài xế</h2><p>Gồm trạng thái PIN và thẻ RFID đang gán</p></div>
+            <div class="tbl-wrap">
+                <table>
+                    <thead><tr><th>Mã</th><th>Họ tên</th><th>Thẻ RFID</th><th>PIN</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+                    <tbody id="drvTbody"><tr><td colspan="6">Đang tải...</td></tr></tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <!-- TAB 2: RFID -->
+    <section id="panel-rfid" class="crud-panel">
+        <div class="sf-card form-card">
+            <h3 id="rfidFormTitle">Thêm / Gán thẻ RFID</h3>
+            <form id="rfidForm">
+                <input type="hidden" id="rfidEditId">
+                <div class="f-group">
+                    <label for="rfidUid">UID thẻ RFID (Hex) *</label>
+                    <input id="rfidUid" type="text" placeholder="VD: 6B C8 99 8A" required>
+                </div>
+                <div class="f-group">
+                    <label for="rfidDriver">Gán cho tài xế</label>
+                    <select id="rfidDriver"><option value="">-- Chưa gán (Thu hồi) --</option></select>
+                </div>
+                <div class="f-group">
+                    <label for="rfidStatus">Trạng thái thẻ</label>
+                    <select id="rfidStatus">
+                        <option value="ACTIVE">ACTIVE (Cho phép quẹt)</option>
+                        <option value="LOCKED">LOCKED (Tạm khóa)</option>
+                        <option value="REVOKED">REVOKED (Thu hồi)</option>
+                    </select>
+                </div>
+                <div class="f-actions">
+                    <button class="btn-primary" type="submit">Lưu thẻ RFID</button>
+                    <button class="btn-ghost" type="button" id="rfidResetBtn">Hủy sửa</button>
+                </div>
+            </form>
+        </div>
+        <div class="sf-card">
+            <div class="table-header"><h2>Danh sách thẻ RFID</h2><p>Gán cho tài xế, khóa hoặc thu hồi thẻ ngay lập tức</p></div>
+            <div class="tbl-wrap">
+                <table>
+                    <thead><tr><th>UID</th><th>Tài xế đang gán</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+                    <tbody id="rfidTbody"><tr><td colspan="4">Đang tải...</td></tr></tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <!-- TAB 3: VEHICLES -->
+    <section id="panel-vehicles" class="crud-panel">
+        <div class="sf-card form-card">
+            <h3 id="vehFormTitle">Thêm phương tiện mới</h3>
+            <form id="vehForm">
+                <input type="hidden" id="vehEditId">
+                <div class="f-group">
+                    <label for="vehCode">Mã phương tiện *</label>
+                    <input id="vehCode" type="text" placeholder="VD: VEHICLE_002" required>
+                </div>
+                <div class="f-group">
+                    <label for="vehDevice">Device ID ESP32 *</label>
+                    <input id="vehDevice" type="text" placeholder="VD: TRUCK_002" required>
+                </div>
+                <div class="f-group">
+                    <label for="vehStatus">Trạng thái</label>
+                    <select id="vehStatus">
+                        <option value="AVAILABLE">AVAILABLE (Sẵn sàng)</option>
+                        <option value="IN_TRIP">IN_TRIP (Đang chạy)</option>
+                        <option value="MAINTENANCE">MAINTENANCE (Bảo trì)</option>
+                        <option value="DISABLED">DISABLED (Ngưng dùng)</option>
+                    </select>
+                </div>
+                <div class="f-actions">
+                    <button class="btn-primary" type="submit">Lưu phương tiện</button>
+                    <button class="btn-ghost" type="button" id="vehResetBtn">Hủy sửa</button>
+                </div>
+            </form>
+        </div>
+        <div class="sf-card">
+            <div class="table-header"><h2>Danh sách phương tiện</h2><p>Quản lý xe và thiết bị IoT gắn trên xe</p></div>
+            <div class="tbl-wrap">
+                <table>
+                    <thead><tr><th>Mã xe</th><th>Device ID</th><th>Trạng thái</th><th>Chuyến hiện tại</th><th>Thao tác</th></tr></thead>
+                    <tbody id="vehTbody"><tr><td colspan="5">Đang tải...</td></tr></tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <!-- TAB 4: TRIPS -->
+    <section id="panel-trips" class="crud-panel">
+        <div class="sf-card form-card">
+            <h3>Tạo &amp; Phân công chuyến đi</h3>
+            <form id="tripForm">
+                <div class="f-group">
+                    <label for="tripCode">Mã chuyến đi *</label>
+                    <input id="tripCode" type="text" placeholder="VD: TRIP_003" required>
+                </div>
+                <div class="f-group">
+                    <label for="tripVehicle">Chọn phương tiện *</label>
+                    <select id="tripVehicle" required></select>
+                </div>
+                <div class="f-group">
+                    <label for="tripDriver">Chọn tài xế *</label>
+                    <select id="tripDriver" required></select>
+                </div>
+                <div class="f-group">
+                    <label for="tripOrigin">Điểm xuất phát *</label>
+                    <input id="tripOrigin" type="text" placeholder="VD: Kho Thủ Đức" required>
+                </div>
+                <div class="f-group">
+                    <label for="tripDest">Điểm đến *</label>
+                    <input id="tripDest" type="text" placeholder="VD: Cảng Cát Lái" required>
+                </div>
+                <div class="f-actions">
+                    <button class="btn-primary" type="submit">Tạo chuyến (ASSIGNED)</button>
+                </div>
+            </form>
+        </div>
+        <div class="sf-card">
+            <div class="table-header"><h2>Danh sách chuyến đi</h2><p>Quẹt thẻ trên xe để tự động chuyển ASSIGNED → IN_PROGRESS</p></div>
+            <div class="tbl-wrap">
+                <table>
+                    <thead><tr><th>Mã chuyến</th><th>Xe</th><th>Tài xế</th><th>Lộ trình</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+                    <tbody id="tripTbody"><tr><td colspan="6">Đang tải...</td></tr></tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+</main>
+
+<div id="toast" class="toast"></div>
+
+<script>
+"use strict";
+
+let cacheDrivers = [], cacheCards = [], cacheVehicles = [], cacheTrips = [];
+
+function esc(v) {
+    return String(v ?? "").replace(/[&<>"']/g, s => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[s]));
+}
+
+function showToast(msg, isErr = false) {
+    const el = document.getElementById("toast");
+    el.textContent = msg;
+    el.className = "toast show" + (isErr ? " err" : "");
+    clearTimeout(el._t);
+    el._t = setTimeout(() => { el.className = "toast"; }, 3200);
+}
+
+function statusPill(st) {
+    const s = String(st || "").toUpperCase();
+    if (["ACTIVE", "AVAILABLE", "COMPLETED"].includes(s)) return `<span class="pill ok">${esc(s)}</span>`;
+    if (["IN_TRIP", "IN_PROGRESS", "ASSIGNED", "READY"].includes(s)) return `<span class="pill info">${esc(s)}</span>`;
+    if (["MAINTENANCE", "LOCKED"].includes(s)) return `<span class="pill warn">${esc(s)}</span>`;
+    return `<span class="pill bad">${esc(s)}</span>`;
+}
+
+document.querySelectorAll(".crud-tab").forEach(btn => {
+    btn.addEventListener("click", () => {
+        document.querySelectorAll(".crud-tab").forEach(b => b.classList.remove("active"));
+        document.querySelectorAll(".crud-panel").forEach(p => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById("panel-" + btn.dataset.tab).classList.add("active");
+    });
+});
+
+async function apiJson(url, opts = {}) {
+    const r = await fetch(url, {
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        ...opts
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+        throw new Error(d.message || d.reason || ("HTTP " + r.status));
+    }
+    return d;
+}
+
+async function loadAll() {
+    try {
+        const [dRes, cRes, vRes, tRes] = await Promise.all([
+            apiJson("/api/admin/drivers"),
+            apiJson("/api/admin/rfid-cards"),
+            apiJson("/api/vehicles"),
+            apiJson("/api/trips")
+        ]);
+        cacheDrivers = dRes.drivers || [];
+        cacheCards = cRes.cards || [];
+        cacheVehicles = vRes.vehicles || [];
+        cacheTrips = tRes.trips || [];
+
+        renderDrivers();
+        renderRfid();
+        renderVehicles();
+        renderTrips();
+        populateSelects();
+    } catch (e) {
+        showToast("Lỗi tải dữ liệu: " + e.message, true);
+    }
+}
+
+function populateSelects() {
+    const drvOpts = cacheDrivers.map(d => `<option value="${d.id}">${esc(d.driver_code)} — ${esc(d.full_name)}</option>`).join("");
+    document.getElementById("rfidDriver").innerHTML = `<option value="">-- Chưa gán (Thu hồi) --</option>` + drvOpts;
+    document.getElementById("tripDriver").innerHTML = drvOpts || `<option value="">Chưa có tài xế</option>`;
+
+    const vehOpts = cacheVehicles.map(v => `<option value="${v.id}">${esc(v.vehicle_code)} (${esc(v.device_id)})</option>`).join("");
+    document.getElementById("tripVehicle").innerHTML = vehOpts || `<option value="">Chưa có phương tiện</option>`;
+}
+
+function renderDrivers() {
+    const tb = document.getElementById("drvTbody");
+    if (!cacheDrivers.length) {
+        tb.innerHTML = `<tr><td colspan="6">Chưa có tài xế nào.</td></tr>`;
+        return;
+    }
+    tb.innerHTML = cacheDrivers.map(d => `
+        <tr>
+            <td><strong>${esc(d.driver_code)}</strong></td>
+            <td>${esc(d.full_name)}</td>
+            <td>${d.rfid_uids ? `<code>${esc(d.rfid_uids)}</code>` : "<span style='color:#94a3b8'>Chưa gán</span>"}</td>
+            <td>${d.has_pin ? "<span class='pill ok'>Đã cài</span>" : "<span class='pill warn'>Chưa có</span>"}</td>
+            <td>${statusPill(d.status)}</td>
+            <td>
+                <button class="act-btn" type="button" onclick="editDriver(${d.id})">Sửa</button>
+                <button class="act-btn ${d.status === 'ACTIVE' ? 'danger' : ''}" type="button" onclick="toggleDriverStatus(${d.id}, '${d.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE'}')">
+                    ${d.status === "ACTIVE" ? "Khóa" : "Mở khóa"}
+                </button>
+            </td>
+        </tr>
+    `).join("");
+}
+
+function renderRfid() {
+    const tb = document.getElementById("rfidTbody");
+    if (!cacheCards.length) {
+        tb.innerHTML = `<tr><td colspan="4">Chưa có thẻ RFID nào.</td></tr>`;
+        return;
+    }
+    tb.innerHTML = cacheCards.map(c => `
+        <tr>
+            <td><strong><code>${esc(c.uid)}</code></strong></td>
+            <td>${c.driver_code ? `${esc(c.driver_code)} (${esc(c.driver_name)})` : "<span style='color:#94a3b8'>Chưa gán</span>"}</td>
+            <td>${statusPill(c.status)}</td>
+            <td>
+                <button class="act-btn" type="button" onclick="editRfid(${c.id})">Sửa/Gán</button>
+                <button class="act-btn" type="button" onclick="toggleRfidStatus(${c.id}, '${c.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE'}')">${c.status === "ACTIVE" ? "Khóa" : "Mở"}</button>
+                <button class="act-btn danger" type="button" onclick="deleteRfid(${c.id})">Xóa</button>
+            </td>
+        </tr>
+    `).join("");
+}
+
+function renderVehicles() {
+    const tb = document.getElementById("vehTbody");
+    if (!cacheVehicles.length) {
+        tb.innerHTML = `<tr><td colspan="5">Chưa có phương tiện nào.</td></tr>`;
+        return;
+    }
+    tb.innerHTML = cacheVehicles.map(v => `
+        <tr>
+            <td><strong>${esc(v.vehicle_code)}</strong></td>
+            <td><code>${esc(v.device_id)}</code></td>
+            <td>${statusPill(v.status)}</td>
+            <td>${v.trip_code ? esc(v.trip_code) : "--"}</td>
+            <td>
+                <button class="act-btn" type="button" onclick="editVehicle(${v.id})">Sửa</button>
+                <button class="act-btn ${v.status !== 'DISABLED' ? 'danger' : ''}" type="button" onclick="toggleVehicleStatus(${v.id}, '${v.status === 'DISABLED' ? 'AVAILABLE' : 'DISABLED'}')">
+                    ${v.status === "DISABLED" ? "Kích hoạt" : "Khóa"}
+                </button>
+            </td>
+        </tr>
+    `).join("");
+}
+
+function renderTrips() {
+    const tb = document.getElementById("tripTbody");
+    if (!cacheTrips.length) {
+        tb.innerHTML = `<tr><td colspan="6">Chưa có chuyến đi nào.</td></tr>`;
+        return;
+    }
+    tb.innerHTML = cacheTrips.map(t => `
+        <tr>
+            <td><strong>${esc(t.trip_code)}</strong></td>
+            <td>${esc(t.vehicle_code)}</td>
+            <td>${esc(t.driver_name)}</td>
+            <td>${esc(t.origin_name)} → ${esc(t.destination_name)}</td>
+            <td>${statusPill(t.status)}</td>
+            <td>
+                ${t.status === "IN_PROGRESS" ? `<button class="act-btn" type="button" onclick="completeTrip(${t.id})">Hoàn thành</button>` : ""}
+                ${["ASSIGNED", "READY", "IN_PROGRESS"].includes(t.status) ? `<button class="act-btn danger" type="button" onclick="cancelTrip(${t.id})">Hủy</button>` : "--"}
+            </td>
+        </tr>
+    `).join("");
+}
+
+window.editDriver = id => {
+    const d = cacheDrivers.find(x => x.id === id);
+    if (!d) return;
+    document.getElementById("drvEditId").value = d.id;
+    document.getElementById("drvCode").value = d.driver_code;
+    document.getElementById("drvName").value = d.full_name;
+    document.getElementById("drvPin").value = "";
+    document.getElementById("drvStatus").value = d.status;
+    document.getElementById("drvEmailWrap").style.display = "none";
+    document.getElementById("drvFormTitle").textContent = "Cập nhật tài xế #" + d.id;
+};
+
+document.getElementById("drvResetBtn").addEventListener("click", () => {
+    document.getElementById("driverForm").reset();
+    document.getElementById("drvEditId").value = "";
+    document.getElementById("drvEmailWrap").style.display = "block";
+    document.getElementById("drvFormTitle").textContent = "Thêm tài xế mới";
+});
+
+document.getElementById("driverForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    const editId = document.getElementById("drvEditId").value;
+    const body = {
+        driver_code: document.getElementById("drvCode").value.trim(),
+        full_name: document.getElementById("drvName").value.trim(),
+        email: document.getElementById("drvEmail").value.trim(),
+        pin: document.getElementById("drvPin").value.trim(),
+        status: document.getElementById("drvStatus").value
+    };
+    try {
+        if (editId) {
+            await apiJson("/api/admin/drivers/" + editId, { method: "PUT", body: JSON.stringify(body) });
+            showToast("Đã cập nhật tài xế!");
+        } else {
+            await apiJson("/api/admin/drivers", { method: "POST", body: JSON.stringify(body) });
+            showToast("Đã tạo tài xế mới!");
+        }
+        document.getElementById("drvResetBtn").click();
+        await loadAll();
+    } catch (err) {
+        showToast(err.message, true);
+    }
+});
+
+window.toggleDriverStatus = async (id, nextStatus) => {
+    try {
+        await apiJson("/api/admin/drivers/" + id, { method: "PUT", body: JSON.stringify({ status: nextStatus }) });
+        showToast("Đã đổi trạng thái tài xế → " + nextStatus);
+        await loadAll();
+    } catch (err) { showToast(err.message, true); }
+};
+
+window.editRfid = id => {
+    const c = cacheCards.find(x => x.id === id);
+    if (!c) return;
+    document.getElementById("rfidEditId").value = c.id;
+    document.getElementById("rfidUid").value = c.uid;
+    document.getElementById("rfidDriver").value = c.driver_id || "";
+    document.getElementById("rfidStatus").value = c.status;
+    document.getElementById("rfidFormTitle").textContent = "Sửa / Gán thẻ RFID #" + c.id;
+};
+
+document.getElementById("rfidResetBtn").addEventListener("click", () => {
+    document.getElementById("rfidForm").reset();
+    document.getElementById("rfidEditId").value = "";
+    document.getElementById("rfidFormTitle").textContent = "Thêm / Gán thẻ RFID";
+});
+
+document.getElementById("rfidForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    const editId = document.getElementById("rfidEditId").value;
+    const drvVal = document.getElementById("rfidDriver").value;
+    const body = {
+        uid: document.getElementById("rfidUid").value.trim(),
+        driver_id: drvVal ? Number(drvVal) : null,
+        status: document.getElementById("rfidStatus").value
+    };
+    try {
+        if (editId) {
+            await apiJson("/api/admin/rfid-cards/" + editId, { method: "PUT", body: JSON.stringify(body) });
+            showToast("Đã cập nhật thẻ RFID!");
+        } else {
+            await apiJson("/api/admin/rfid-cards", { method: "POST", body: JSON.stringify(body) });
+            showToast("Đã thêm thẻ RFID mới!");
+        }
+        document.getElementById("rfidResetBtn").click();
+        await loadAll();
+    } catch (err) { showToast(err.message, true); }
+});
+
+window.toggleRfidStatus = async (id, nextStatus) => {
+    try {
+        await apiJson("/api/admin/rfid-cards/" + id, { method: "PUT", body: JSON.stringify({ status: nextStatus }) });
+        showToast("Đã cập nhật thẻ → " + nextStatus);
+        await loadAll();
+    } catch (err) { showToast(err.message, true); }
+};
+
+window.deleteRfid = async id => {
+    if (!confirm("Xóa vĩnh viễn thẻ RFID này?")) return;
+    try {
+        await apiJson("/api/admin/rfid-cards/" + id, { method: "DELETE" });
+        showToast("Đã xóa thẻ RFID!");
+        await loadAll();
+    } catch (err) { showToast(err.message, true); }
+};
+
+window.editVehicle = id => {
+    const v = cacheVehicles.find(x => x.id === id);
+    if (!v) return;
+    document.getElementById("vehEditId").value = v.id;
+    document.getElementById("vehCode").value = v.vehicle_code;
+    document.getElementById("vehDevice").value = v.device_id;
+    document.getElementById("vehStatus").value = v.status;
+    document.getElementById("vehFormTitle").textContent = "Cập nhật phương tiện #" + v.id;
+};
+
+document.getElementById("vehResetBtn").addEventListener("click", () => {
+    document.getElementById("vehForm").reset();
+    document.getElementById("vehEditId").value = "";
+    document.getElementById("vehFormTitle").textContent = "Thêm phương tiện mới";
+});
+
+document.getElementById("vehForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    const editId = document.getElementById("vehEditId").value;
+    const body = {
+        vehicle_code: document.getElementById("vehCode").value.trim(),
+        device_id: document.getElementById("vehDevice").value.trim(),
+        status: document.getElementById("vehStatus").value
+    };
+    try {
+        if (editId) {
+            await apiJson("/api/admin/vehicles/" + editId, { method: "PUT", body: JSON.stringify(body) });
+            showToast("Đã cập nhật phương tiện!");
+        } else {
+            await apiJson("/api/admin/vehicles", { method: "POST", body: JSON.stringify(body) });
+            showToast("Đã thêm phương tiện mới!");
+        }
+        document.getElementById("vehResetBtn").click();
+        await loadAll();
+    } catch (err) { showToast(err.message, true); }
+});
+
+window.toggleVehicleStatus = async (id, nextStatus) => {
+    try {
+        await apiJson("/api/admin/vehicles/" + id, { method: "PUT", body: JSON.stringify({ status: nextStatus }) });
+        showToast("Đã đổi trạng thái xe → " + nextStatus);
+        await loadAll();
+    } catch (err) { showToast(err.message, true); }
+};
+
+document.getElementById("tripForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    const body = {
+        trip_code: document.getElementById("tripCode").value.trim(),
+        vehicle_id: Number(document.getElementById("tripVehicle").value),
+        driver_id: Number(document.getElementById("tripDriver").value),
+        origin_name: document.getElementById("tripOrigin").value.trim(),
+        destination_name: document.getElementById("tripDest").value.trim()
+    };
+    try {
+        await apiJson("/api/admin/trips", { method: "POST", body: JSON.stringify(body) });
+        showToast("Đã tạo & phân công chuyến đi!");
+        document.getElementById("tripForm").reset();
+        await loadAll();
+    } catch (err) { showToast(err.message, true); }
+});
+
+window.completeTrip = async id => {
+    try {
+        await apiJson("/api/trips/" + id + "/complete", { method: "POST", body: JSON.stringify({}) });
+        showToast("Đã hoàn thành chuyến đi!");
+        await loadAll();
+    } catch (err) { showToast(err.message, true); }
+};
+
+window.cancelTrip = async id => {
+    if (!confirm("Hủy chuyến đi này?")) return;
+    try {
+        await apiJson("/api/admin/trips/" + id + "/cancel", { method: "POST", body: JSON.stringify({}) });
+        showToast("Đã hủy chuyến đi!");
+        await loadAll();
+    } catch (err) { showToast(err.message, true); }
+};
+
+document.getElementById("refreshAllBtn").addEventListener("click", loadAll);
+loadAll();
+</script>
+<script src="{{ url_for('static', filename='js/logout.js') }}"></script>
+</body>
+</html>

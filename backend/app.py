@@ -637,9 +637,9 @@ def auth_vehicle():
                     LEFT JOIN driver_pins p
                         ON p.driver_id = dp.id
 
-                    WHERE UPPER(r.uid) = %s
+                    WHERE REPLACE(REPLACE(REPLACE(UPPER(r.uid), ' ', ''), ':', ''), '-', '') = %s
                     """,
-                    (rfid_uid,)
+                    ("".join(ch for ch in rfid_uid if ch.isalnum()),)
                 )
 
                 driver = cur.fetchone()
@@ -3451,6 +3451,22 @@ def camera_page(device_id):
         return "Invalid device_id", 400
 
     return render_template("camera.html", device_id=device_id)
+
+
+try:
+    from admin_routes import create_admin_blueprint
+except ImportError:
+    from backend.admin_routes import create_admin_blueprint
+
+app.register_blueprint(
+    create_admin_blueprint(
+        get_db_connection=get_db_connection,
+        admin_login_required=admin_login_required,
+        admin_api_required=admin_api_required,
+        camera_history_dir=CAMERA_HISTORY_DIR,
+        read_json_safe=_read_json_safe,
+    )
+)
 
 
 # ============================================================
