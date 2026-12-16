@@ -575,3 +575,100 @@ void releaseCameraFrameQuiet(camera_fb_t *frame)
         esp_camera_fb_return(frame);
     }
 }
+
+// ============================================================
+// REAL-TIME AUTO-LIGHTING FOR OV3660 (DAY / DIM / DARK)
+// ============================================================
+
+static int currentLightTier = -1;
+
+int getCameraLightingTier()
+{
+    return currentLightTier;
+}
+
+void adjustCameraLightingForLuma(float meanLuma)
+{
+    if (!cameraReady)
+    {
+        return;
+    }
+
+    int targetTier = currentLightTier;
+    if (currentLightTier < 0)
+    {
+        if (meanLuma < 50.0f) targetTier = 0;
+        else if (meanLuma < 85.0f) targetTier = 1;
+        else if (meanLuma <= 175.0f) targetTier = 2;
+        else targetTier = 3;
+    }
+    else
+    {
+        // Áp dụng trễ (hysteresis ±6 luma) tránh nhấp nháy cảm biến liên tục
+        switch (currentLightTier)
+        {
+            case 0:
+                if (meanLuma > 56.0f) targetTier = 1;
+                break;
+            case 1:
+                if (meanLuma < 44.0f) targetTier = 0;
+                else if (meanLuma > 91.0f) targetTier = 2;
+                break;
+            case 2:
+                if (meanLuma < 79.0f) targetTier = 1;
+                else if (meanLuma > 181.0f) targetTier = 3;
+                break;
+            case 3:
+                if (meanLuma < 169.0f) targetTier = 2;
+                break;
+        }
+    }
+
+    if (targetTier == currentLightTier)
+    {
+        return;
+    }
+
+    sensor_t *sensor = esp_camera_sensor_get();
+    if (sensor == nullptr)
+    {
+        return;
+    }
+
+    currentLightTier = targetTier;
+    const char *tierName = "NORMAL";
+
+    switch (targetTier)
+    {
+        case 0: // VERY_DARK
+            sensor->set_ae_level(sensor, 2);
+            sensor->set_gainceiling(sensor, GAINCEILING_32X);
+            sensor->set_brightness(sensor, 2);
+            sensor->set_contrast(sensor, 1);
+            tierName = "VERY_DARK";
+            break;
+        case 1: // DIM
+            sensor->set_ae_level(sensor, 1);
+            sensor->set_gainceiling(sensor, GAINCEILING_16X);
+            sensor->set_brightness(sensor, 1);
+            sensor->set_contrast(sensor, 1);
+            tierName = "DIM";
+            break;
+        case 2: // NORMAL
+            sensor->set_ae_level(sensor, 0);
+            sensor->set_gainceiling(sensor, GAINCEILING_8X);
+            sensor->set_brightness(sensor, 0);
+            sensor->set_contrast(sensor, 0);
+            tierName = "NORMAL";
+            break;
+        case 3: // BRIGHT
+            sensor->set_ae_level(sensor, -1);
+            sensor->set_gainceiling(sensor, GAINCEILING_4X);
+            sensor->set_brightness(sensor, 0);
+            sensor->set_contrast(sensor, 0);
+            tierName = "BRIGHT";
+            break;
+    }
+
+    Serial.printf("[CAMERA AUTO-LIGHT] luma=%.1f -> tier=%s\n", meanLuma, tierName);
+}
