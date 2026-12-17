@@ -49,9 +49,21 @@ class _HistoryProfileScreenState extends State<HistoryProfileScreen> {
     );
   }
 
+  String _initials(String name) {
+    final parts = name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) return 'TX';
+    if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
+    return (parts.first.substring(0, 1) + parts.last.substring(0, 1)).toUpperCase();
+  }
+
   @override
   Widget build(BuildContext context) {
     final driver = ApiService.instance.currentDriver ?? {};
+    final fullName = (driver['full_name'] ?? 'Tài xế').toString();
+    final contact = (driver['phone'] ?? '').toString().isNotEmpty
+        ? driver['phone'].toString()
+        : (driver['email'] ?? '').toString();
+
     return RefreshIndicator(
       onRefresh: _loadHistory,
       child: ListView(
@@ -60,9 +72,8 @@ class _HistoryProfileScreenState extends State<HistoryProfileScreen> {
           Container(
             padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
-              color: AppConfig.cardColor,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppConfig.borderColor),
+              gradient: AppConfig.heroGradient,
+              borderRadius: BorderRadius.circular(20),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -70,9 +81,12 @@ class _HistoryProfileScreenState extends State<HistoryProfileScreen> {
                 Row(
                   children: [
                     CircleAvatar(
-                      radius: 24,
-                      backgroundColor: AppConfig.primaryColor.withValues(alpha: 0.12),
-                      child: const Icon(Icons.person, color: AppConfig.primaryDark),
+                      radius: 26,
+                      backgroundColor: Colors.white.withValues(alpha: 0.2),
+                      child: Text(
+                        _initials(fullName),
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 17),
+                      ),
                     ),
                     const SizedBox(width: 14),
                     Expanded(
@@ -80,28 +94,41 @@ class _HistoryProfileScreenState extends State<HistoryProfileScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            (driver['full_name'] ?? 'Tài xế').toString(),
-                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                            fullName,
+                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white),
                           ),
+                          const SizedBox(height: 2),
                           Text(
-                            '${driver['driver_code'] ?? '--'} · ${(driver['phone'] ?? '').toString().isNotEmpty ? driver['phone'] : driver['email'] ?? ''}',
-                            style: const TextStyle(fontSize: 13, color: AppConfig.mutedColor),
+                            '${driver['driver_code'] ?? '--'} · $contact',
+                            style: TextStyle(fontSize: 13, color: Colors.white.withValues(alpha: 0.85)),
                           ),
                         ],
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                Text(
-                  'FCM: ${FcmService.instance.statusNote}',
-                  style: const TextStyle(fontSize: 12, color: AppConfig.mutedColor),
+                const SizedBox(height: 14),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    'FCM: ${FcmService.instance.statusNote}',
+                    style: const TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600),
+                  ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 Row(
                   children: [
                     Expanded(
-                      child: OutlinedButton.icon(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: AppConfig.navyDark,
+                        ),
                         onPressed: () async {
                           final messenger = ScaffoldMessenger.of(context);
                           final ok = await FcmService.instance.syncTokenIfLoggedIn();
@@ -109,9 +136,7 @@ class _HistoryProfileScreenState extends State<HistoryProfileScreen> {
                           messenger.showSnackBar(
                             SnackBar(
                               content: Text(
-                                ok
-                                    ? 'Đã đồng bộ FCM Token lên máy chủ'
-                                    : 'Chưa có google-services.json hoặc FCM token',
+                                ok ? 'Đã đồng bộ FCM Token lên máy chủ' : 'Chưa có google-services.json hoặc FCM token',
                               ),
                             ),
                           );
@@ -123,8 +148,11 @@ class _HistoryProfileScreenState extends State<HistoryProfileScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: BorderSide(color: Colors.white.withValues(alpha: 0.4)),
+                        ),
                         onPressed: _logout,
-                        style: OutlinedButton.styleFrom(foregroundColor: AppConfig.dangerColor),
                         icon: const Icon(Icons.logout, size: 18),
                         label: const Text('Đăng xuất'),
                       ),
@@ -134,18 +162,23 @@ class _HistoryProfileScreenState extends State<HistoryProfileScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 20),
           const Text(
             'LỊCH SỬ CHUYẾN ĐI',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppConfig.mutedColor),
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppConfig.mutedColor, letterSpacing: 0.8),
           ),
           const SizedBox(height: 10),
           if (_loading)
             const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
           else if (_history.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(24),
-              child: Text('Chưa có lịch sử chuyến đi.', textAlign: TextAlign.center),
+            Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: AppConfig.cardColor,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppConfig.borderColor),
+              ),
+              child: const Text('Chưa có lịch sử chuyến đi.', textAlign: TextAlign.center),
             )
           else
             for (final h in _history)
@@ -154,7 +187,7 @@ class _HistoryProfileScreenState extends State<HistoryProfileScreen> {
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
                   color: AppConfig.cardColor,
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(16),
                   border: Border.all(color: AppConfig.borderColor),
                 ),
                 child: Column(
@@ -164,28 +197,36 @@ class _HistoryProfileScreenState extends State<HistoryProfileScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          '${h['trip_code'] ?? '--'} (${h['vehicle_code'] ?? '--'})',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
+                          '${h['trip_code'] ?? '--'} · ${h['vehicle_code'] ?? '--'}',
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                         ),
-                        Text(
-                          (h['status'] ?? '--').toString(),
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: AppConfig.primaryDark,
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: (h['status'] == 'COMPLETED' ? AppConfig.successColor : AppConfig.primaryColor)
+                                .withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            (h['status'] ?? '--').toString(),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: h['status'] == 'COMPLETED' ? AppConfig.successColor : AppConfig.primaryDark,
+                            ),
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 6),
                     Text(
                       '${h['origin_name'] ?? '--'} → ${h['destination_name'] ?? '--'}',
                       style: const TextStyle(fontSize: 13, color: AppConfig.mutedColor),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 6),
                     Text(
                       'Điểm GPS đã ghi: ${h['gps_count'] ?? 0}',
-                      style: const TextStyle(fontSize: 12, color: AppConfig.mutedColor),
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppConfig.primaryDark),
                     ),
                   ],
                 ),

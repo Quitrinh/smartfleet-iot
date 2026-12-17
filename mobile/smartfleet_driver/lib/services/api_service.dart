@@ -222,6 +222,12 @@ class ApiService {
   Future<Map<String, dynamic>> getTodayTrips() =>
       _authedRequest('GET', '/api/me/trips/today');
 
+  Future<Map<String, dynamic>> startTrip(int tripId) =>
+      _authedRequest('POST', '/api/me/trips/$tripId/start');
+
+  Future<Map<String, dynamic>> completeTrip(int tripId) =>
+      _authedRequest('POST', '/api/me/trips/$tripId/complete');
+
   Future<Map<String, dynamic>> getTripRoute(int tripId) =>
       _authedRequest('GET', '/api/me/route/$tripId');
 

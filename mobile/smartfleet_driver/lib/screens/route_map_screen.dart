@@ -142,8 +142,8 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
       markers.add(
         Marker(
           point: pt,
-          width: 40,
-          height: 40,
+          width: 42,
+          height: 42,
           child: Tooltip(
             message: '${s['stop_order']}. ${s['name']}',
             child: Container(
@@ -151,11 +151,14 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                 color: color,
                 shape: BoxShape.circle,
                 border: Border.all(color: Colors.white, width: 2.5),
+                boxShadow: [
+                  BoxShadow(color: Colors.black.withValues(alpha: 0.28), blurRadius: 8, offset: const Offset(0, 3)),
+                ],
               ),
               child: Center(
                 child: Text(
                   '${s['stop_order']}',
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13),
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13),
                 ),
               ),
             ),
@@ -164,83 +167,121 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
       );
     }
 
-    return Column(
+    return Stack(
       children: [
+        FlutterMap(
+          mapController: _mapController,
+          options: MapOptions(initialCenter: center, initialZoom: 13.0),
+          children: [
+            TileLayer(
+              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+              userAgentPackageName: 'com.smartfleet.driver',
+            ),
+            if (_routePoints.length >= 2)
+              PolylineLayer(
+                polylines: [
+                  Polyline(points: _routePoints, color: AppConfig.primaryColor, strokeWidth: 4.5),
+                ],
+              ),
+            MarkerLayer(markers: markers),
+          ],
+        ),
         if (_trips.isNotEmpty)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            color: AppConfig.cardColor,
-            child: Row(
-              children: [
-                const Icon(Icons.alt_route, size: 20, color: AppConfig.primaryColor),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<int>(
-                      value: _selectedTripId,
-                      isExpanded: true,
-                      items: _trips
-                          .map(
-                            (t) => DropdownMenuItem<int>(
-                              value: t['id'] as int,
-                              child: Text(
-                                '${t['trip_code']} — ${t['destination_name'] ?? ''}',
-                                overflow: TextOverflow.ellipsis,
+          Positioned(
+            top: 12,
+            left: 14,
+            right: 14,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              decoration: BoxDecoration(
+                color: AppConfig.cardColor,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppConfig.borderColor),
+                boxShadow: [
+                  BoxShadow(color: Colors.black.withValues(alpha: 0.1), blurRadius: 12, offset: const Offset(0, 4)),
+                ],
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.alt_route, size: 20, color: AppConfig.primaryColor),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<int>(
+                        value: _selectedTripId,
+                        isExpanded: true,
+                        items: _trips
+                            .map(
+                              (t) => DropdownMenuItem<int>(
+                                value: t['id'] as int,
+                                child: Text(
+                                  '${t['trip_code']} — ${t['destination_name'] ?? ''}',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                                ),
                               ),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (val) {
-                        if (val != null) {
-                          setState(() => _selectedTripId = val);
-                          _loadTripRoute(val);
-                        }
-                      },
+                            )
+                            .toList(),
+                        onChanged: (val) {
+                          if (val != null) {
+                            setState(() => _selectedTripId = val);
+                            _loadTripRoute(val);
+                          }
+                        },
+                      ),
                     ),
                   ),
+                  IconButton(
+                    icon: const Icon(Icons.refresh, color: AppConfig.primaryColor),
+                    onPressed: _selectedTripId == null ? _initData : () => _loadTripRoute(_selectedTripId!),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (_loading) const Center(child: CircularProgressIndicator()),
+        Positioned(
+          left: 14,
+          right: 14,
+          bottom: 14,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppConfig.cardColor,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppConfig.borderColor),
+              boxShadow: [
+                BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 16, offset: const Offset(0, 6)),
+              ],
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        (_tripDetail?['destination_name'] ?? 'Chuyến đi SmartFleet').toString(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                      ),
+                      Text(
+                        '${_stops.length} điểm dừng · ${_routePoints.length} điểm GPS',
+                        style: const TextStyle(fontSize: 12, color: AppConfig.mutedColor),
+                      ),
+                    ],
+                  ),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.refresh),
-                  onPressed: _selectedTripId == null ? _initData : () => _loadTripRoute(_selectedTripId!),
+                const SizedBox(width: 10),
+                FilledButton.icon(
+                  onPressed: _openGoogleMaps,
+                  icon: const Icon(Icons.navigation, size: 18),
+                  label: const Text('Google Maps'),
                 ),
               ],
             ),
-          ),
-        Expanded(
-          child: Stack(
-            children: [
-              FlutterMap(
-                mapController: _mapController,
-                options: MapOptions(initialCenter: center, initialZoom: 13.0),
-                children: [
-                  TileLayer(
-                    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                    userAgentPackageName: 'com.smartfleet.driver',
-                  ),
-                  if (_routePoints.length >= 2)
-                    PolylineLayer(
-                      polylines: [
-                        Polyline(
-                          points: _routePoints,
-                          color: AppConfig.primaryColor,
-                          strokeWidth: 4.5,
-                        ),
-                      ],
-                    ),
-                  MarkerLayer(markers: markers),
-                ],
-              ),
-              if (_loading) const Center(child: CircularProgressIndicator()),
-              Positioned(
-                right: 16,
-                bottom: 16,
-                child: FilledButton.icon(
-                  onPressed: _openGoogleMaps,
-                  icon: const Icon(Icons.navigation),
-                  label: const Text('Mở bằng Google Maps'),
-                ),
-              ),
-            ],
           ),
         ),
       ],

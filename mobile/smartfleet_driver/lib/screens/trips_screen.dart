@@ -53,19 +53,84 @@ class _TripsScreenState extends State<TripsScreen> {
     }
   }
 
+  Future<void> _confirmAndStartTrip(Map<String, dynamic> trip) async {
+    final tripId = trip['id'] as int;
+    final code = (trip['trip_code'] ?? '').toString();
+    final vehicle = (trip['vehicle_code'] ?? '').toString();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text('Nhận & Bắt đầu chuyến đi?', style: TextStyle(fontWeight: FontWeight.w800)),
+        content: Text('Xác nhận nhận chuyến $code trên xe $vehicle và chuyển sang trạng thái ĐANG CHẠY?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Hủy')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Bắt đầu ngay')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    final res = await ApiService.instance.startTrip(tripId);
+    if (!mounted) return;
+    if (res['status'] == 'ok' && res['started'] == true) {
+      await _loadTrips();
+      messenger.showSnackBar(
+        SnackBar(content: Text('Đã nhận chuyến $code. Quẹt thẻ RFID trên xe để mở khóa!')),
+      );
+    } else {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Không nhận được chuyến: ${res['reason'] ?? 'Lỗi'}')),
+      );
+    }
+  }
+
+  Future<void> _confirmAndCompleteTrip(Map<String, dynamic> trip) async {
+    final tripId = trip['id'] as int;
+    final code = (trip['trip_code'] ?? '').toString();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text('Hoàn thành chuyến đi?', style: TextStyle(fontWeight: FontWeight.w800)),
+        content: Text('Xác nhận đã giao xong và kết thúc chuyến $code?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Chưa')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppConfig.successColor),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Hoàn thành'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    final res = await ApiService.instance.completeTrip(tripId);
+    if (!mounted) return;
+    if (res['status'] == 'ok' && res['completed'] == true) {
+      await _loadTrips();
+      messenger.showSnackBar(SnackBar(content: Text('Đã hoàn thành chuyến $code!')));
+    } else {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Chưa thể hoàn thành: ${res['reason'] ?? 'Lỗi'}')),
+      );
+    }
+  }
+
   Future<void> _updateStop(int stopId, String status) async {
+    final messenger = ScaffoldMessenger.of(context);
     final res = await ApiService.instance.updateStopStatus(stopId, status);
     if (!mounted) return;
     if (res['status'] == 'ok') {
       await _loadTrips();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Đã cập nhật điểm giao: $status')),
-      );
+      messenger.showSnackBar(SnackBar(content: Text('Đã cập nhật điểm giao: $status')));
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Không cập nhật được: ${res['reason'] ?? 'Lỗi'}')),
-      );
+      messenger.showSnackBar(SnackBar(content: Text('Không cập nhật được: ${res['reason'] ?? 'Lỗi'}')));
     }
   }
 
@@ -95,11 +160,21 @@ class _TripsScreenState extends State<TripsScreen> {
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
+  (String, Color) _statusBadge(String status) {
+    switch (status) {
+      case 'IN_PROGRESS':
+        return ('ĐANG CHẠY', AppConfig.successColor);
+      case 'COMPLETED':
+        return ('HOÀN THÀNH', AppConfig.mutedColor);
+      default:
+        return ('CHỜ NHẬN CHUYẾN', AppConfig.warningColor);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
-      return const Center(child: CircularProgressIndicator());
-    }
+    if (_loading) return const Center(child: CircularProgressIndicator());
+
     if (_error != null) {
       return Center(
         child: Padding(
@@ -107,27 +182,44 @@ class _TripsScreenState extends State<TripsScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(_error!, style: const TextStyle(color: AppConfig.dangerColor)),
-              const SizedBox(height: 12),
+              const Icon(Icons.cloud_off, size: 48, color: AppConfig.dangerColor),
+              const SizedBox(height: 10),
+              Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: AppConfig.dangerColor)),
+              const SizedBox(height: 14),
               FilledButton(onPressed: _loadTrips, child: const Text('Thử lại')),
             ],
           ),
         ),
       );
     }
+
     if (_trips.isEmpty) {
       return RefreshIndicator(
         onRefresh: _loadTrips,
         child: ListView(
           padding: const EdgeInsets.all(32),
-          children: const [
-            SizedBox(height: 80),
-            Icon(Icons.route_outlined, size: 54, color: AppConfig.mutedColor),
-            SizedBox(height: 12),
-            Text(
-              'Hôm nay chưa có chuyến đi nào được phân công.',
+          children: [
+            const SizedBox(height: 70),
+            Icon(Icons.local_shipping_outlined, size: 60, color: AppConfig.mutedColor.withValues(alpha: 0.5)),
+            const SizedBox(height: 14),
+            const Text(
+              'Chưa có chuyến đi được phân công',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppConfig.mutedColor),
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppConfig.textColor),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Khi Admin phân công chuyến cho bạn trên Web, chuyến đi sẽ hiện tại đây để bạn bấm Nhận chuyến.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13, color: AppConfig.mutedColor),
+            ),
+            const SizedBox(height: 18),
+            Center(
+              child: FilledButton.icon(
+                onPressed: _loadTrips,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Tải lại danh sách'),
+              ),
             ),
           ],
         ),
@@ -146,53 +238,93 @@ class _TripsScreenState extends State<TripsScreen> {
               .whereType<Map>()
               .map((e) => e.cast<String, dynamic>())
               .toList();
-          final tripStatus = (t['status'] ?? '').toString();
-          final isProgress = tripStatus == 'IN_PROGRESS';
+          final tripStatus = (t['status'] ?? 'ASSIGNED').toString();
+          final (badgeText, badgeColor) = _statusBadge(tripStatus);
+          final canStart = tripStatus == 'ASSIGNED' || tripStatus == 'READY';
+          final canComplete = tripStatus == 'IN_PROGRESS';
 
           return Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: AppConfig.cardColor,
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(18),
               border: Border.all(color: AppConfig.borderColor),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.04),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
-                    Expanded(
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: AppConfig.primaryColor.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
                       child: Text(
                         '${t['trip_code'] ?? '--'} · ${t['vehicle_code'] ?? '--'}',
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppConfig.textColor),
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: AppConfig.primaryDark,
+                        ),
                       ),
                     ),
+                    const Spacer(),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
-                        color: (isProgress ? AppConfig.successColor : AppConfig.primaryColor).withValues(alpha: 0.12),
+                        color: badgeColor.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
-                        tripStatus,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: isProgress ? AppConfig.successColor : AppConfig.primaryDark,
-                        ),
+                        badgeText,
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: badgeColor),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  '${t['origin_name'] ?? 'Điểm đi'} → ${t['destination_name'] ?? 'Điểm đến'}',
-                  style: const TextStyle(fontSize: 14, color: AppConfig.mutedColor, fontWeight: FontWeight.w500),
+                const SizedBox(height: 14),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Column(
+                      children: [
+                        const Icon(Icons.trip_origin, size: 16, color: AppConfig.successColor),
+                        Container(width: 2, height: 18, color: AppConfig.borderColor),
+                        const Icon(Icons.location_on, size: 17, color: AppConfig.dangerColor),
+                      ],
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            (t['origin_name'] ?? 'Điểm xuất phát').toString(),
+                            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            (t['destination_name'] ?? 'Điểm đến').toString(),
+                            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
                 if (stops.isNotEmpty) ...[
                   const Divider(height: 22),
                   const Text(
-                    'DANH SÁCH ĐIỂM GIAO',
+                    'ĐIỂM GIAO HÀNG',
                     style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppConfig.mutedColor),
                   ),
                   const SizedBox(height: 8),
@@ -213,7 +345,7 @@ class _TripsScreenState extends State<TripsScreen> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              '${s['stop_order']}. ${s['name']} (${s['stop_type']})',
+                              '${s['stop_order']}. ${s['name']}',
                               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                             ),
                           ),
@@ -232,7 +364,29 @@ class _TripsScreenState extends State<TripsScreen> {
                       ),
                     ),
                 ],
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
+                if (canStart) ...[
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () => _confirmAndStartTrip(t),
+                      icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                      label: const Text('Nhận chuyến & Bắt đầu'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ] else if (canComplete) ...[
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: AppConfig.successColor),
+                      onPressed: () => _confirmAndCompleteTrip(t),
+                      icon: const Icon(Icons.task_alt_rounded, size: 19),
+                      label: const Text('Hoàn thành chuyến'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Row(
                   children: [
                     Expanded(
@@ -244,9 +398,9 @@ class _TripsScreenState extends State<TripsScreen> {
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: FilledButton.icon(
+                      child: OutlinedButton.icon(
                         onPressed: () => _openGoogleMaps(t),
-                        icon: const Icon(Icons.navigation_outlined, size: 18),
+                        icon: const Icon(Icons.navigation_outlined, size: 18, color: AppConfig.primaryColor),
                         label: const Text('Google Maps'),
                       ),
                     ),

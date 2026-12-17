@@ -474,11 +474,11 @@ def create_driver_blueprint(get_db_connection, secret_key):
                         JOIN vehicles v ON v.id = t.vehicle_id
                         WHERE t.driver_id = %s
                           AND (
-                              t.status IN ('IN_PROGRESS', 'ASSIGNED')
+                              t.status IN ('IN_PROGRESS', 'ASSIGNED', 'READY')
                               OR (t.started_at IS NOT NULL AND t.started_at::date = CURRENT_DATE)
                           )
                         ORDER BY
-                            CASE WHEN t.status = 'IN_PROGRESS' THEN 0 WHEN t.status = 'ASSIGNED' THEN 1 ELSE 2 END,
+                            CASE WHEN t.status = 'IN_PROGRESS' THEN 0 WHEN t.status IN ('ASSIGNED', 'READY') THEN 1 ELSE 2 END,
                             t.id DESC
                         LIMIT 20
                         """,
@@ -673,5 +673,117 @@ def create_driver_blueprint(get_db_connection, secret_key):
         if not isinstance(item, dict) or str(item.get("expires_at", "")) <= now_iso:
             return jsonify(status="ok", found=False), 200
         return jsonify(status="ok", found=True, **item), 200
+
+    @bp.post("/api/me/trips/<int:trip_id>/start")
+    @driver_api_required
+    def me_start_trip(trip_id):
+        driver_id = g.driver["driver_id"]
+        try:
+            with get_db_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT id, vehicle_id, status
+                        FROM trips
+                        WHERE id = %s AND driver_id = %s
+                        FOR UPDATE
+                        """,
+                        (trip_id, driver_id),
+                    )
+                    trip = cur.fetchone()
+                    if trip is None:
+                        return jsonify(status="error", started=False, reason="TRIP_NOT_FOUND"), 404
+
+                    if trip["status"] == "IN_PROGRESS":
+                        return jsonify(
+                            status="ok",
+                            started=True,
+                            already_started=True,
+                            trip_id=trip_id,
+                            trip_status="IN_PROGRESS",
+                        ), 200
+
+                    if trip["status"] not in ("ASSIGNED", "READY"):
+                        return jsonify(
+                            status="error",
+                            started=False,
+                            reason="INVALID_TRIP_STATUS",
+                            trip_status=trip["status"],
+                        ), 400
+
+                    cur.execute(
+                        """
+                        UPDATE trips
+                        SET status = 'IN_PROGRESS',
+                            started_at = COALESCE(started_at, NOW())
+                        WHERE id = %s
+                        """,
+                        (trip_id,),
+                    )
+                    cur.execute(
+                        "UPDATE vehicles SET status = 'IN_TRIP' WHERE id = %s",
+                        (trip["vehicle_id"],),
+                    )
+                    conn.commit()
+            return jsonify(status="ok", started=True, trip_id=trip_id, trip_status="IN_PROGRESS"), 200
+        except Exception as e:
+            print("[ME START TRIP ERROR]", repr(e))
+            return jsonify(status="error", started=False, reason="SERVER_ERROR"), 500
+
+    @bp.post("/api/me/trips/<int:trip_id>/complete")
+    @driver_api_required
+    def me_complete_trip(trip_id):
+        driver_id = g.driver["driver_id"]
+        try:
+            with get_db_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT id, vehicle_id, status
+                        FROM trips
+                        WHERE id = %s AND driver_id = %s
+                        FOR UPDATE
+                        """,
+                        (trip_id, driver_id),
+                    )
+                    trip = cur.fetchone()
+                    if trip is None:
+                        return jsonify(status="error", completed=False, reason="TRIP_NOT_FOUND"), 404
+
+                    if trip["status"] == "COMPLETED":
+                        return jsonify(
+                            status="ok",
+                            completed=True,
+                            already_completed=True,
+                            trip_id=trip_id,
+                            trip_status="COMPLETED",
+                        ), 200
+
+                    if trip["status"] != "IN_PROGRESS":
+                        return jsonify(
+                            status="error",
+                            completed=False,
+                            reason="INVALID_TRIP_STATUS",
+                            trip_status=trip["status"],
+                        ), 400
+
+                    cur.execute(
+                        """
+                        UPDATE trips
+                        SET status = 'COMPLETED',
+                            completed_at = NOW()
+                        WHERE id = %s
+                        """,
+                        (trip_id,),
+                    )
+                    cur.execute(
+                        "UPDATE vehicles SET status = 'AVAILABLE' WHERE id = %s",
+                        (trip["vehicle_id"],),
+                    )
+                    conn.commit()
+            return jsonify(status="ok", completed=True, trip_id=trip_id, trip_status="COMPLETED"), 200
+        except Exception as e:
+            print("[ME COMPLETE TRIP ERROR]", repr(e))
+            return jsonify(status="error", completed=False, reason="SERVER_ERROR"), 500
 
     return bp

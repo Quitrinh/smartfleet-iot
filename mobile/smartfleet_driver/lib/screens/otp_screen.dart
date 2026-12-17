@@ -72,7 +72,7 @@ class _OtpScreenState extends State<OtpScreen> {
       setState(() {
         _otpCode = data['otp_code'].toString();
         _vehicleCode = (data['vehicle_code'] ?? '').toString();
-        _channel = (data['channel'] ?? 'APP').toString();
+        _channel = (data['channel'] ?? 'FCM+SMS').toString();
         _expiresAt = parsedExp?.toUtc();
         _loading = false;
       });
@@ -103,10 +103,45 @@ class _OtpScreenState extends State<OtpScreen> {
     return '$m:$s';
   }
 
+  Widget _buildStepTile(String numLabel, String title, String subtitle) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 28,
+            height: 28,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: AppConfig.primaryColor.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              numLabel,
+              style: const TextStyle(fontWeight: FontWeight.w800, color: AppConfig.primaryDark, fontSize: 13),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                const SizedBox(height: 2),
+                Text(subtitle, style: const TextStyle(fontSize: 12.5, color: AppConfig.mutedColor, height: 1.35)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final fcmReady = FcmService.instance.isFirebaseReady;
-    final spacedOtp = (_otpCode ?? '').split('').join(' ');
+    final digits = (_otpCode ?? '').padRight(6, ' ').split('').take(6).toList();
 
     return RefreshIndicator(
       onRefresh: () => _fetchActiveOtp(),
@@ -114,132 +149,227 @@ class _OtpScreenState extends State<OtpScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
             decoration: BoxDecoration(
-              color: (fcmReady ? AppConfig.successColor : AppConfig.primaryColor).withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: (fcmReady ? AppConfig.successColor : AppConfig.primaryColor).withValues(alpha: 0.25),
-              ),
+              color: AppConfig.cardColor,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppConfig.borderColor),
             ),
             child: Row(
               children: [
-                Icon(
-                  fcmReady ? Icons.notifications_active : Icons.sync,
-                  size: 18,
-                  color: fcmReady ? AppConfig.successColor : AppConfig.primaryColor,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    FcmService.instance.statusNote,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: fcmReady ? AppConfig.successColor : AppConfig.primaryDark,
-                    ),
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: (fcmReady ? AppConfig.successColor : AppConfig.primaryColor).withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
                   ),
+                  child: Icon(
+                    fcmReady ? Icons.notifications_active : Icons.sync,
+                    size: 18,
+                    color: fcmReady ? AppConfig.successColor : AppConfig.primaryColor,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Kênh nhận OTP tự động', style: TextStyle(fontSize: 11.5, color: AppConfig.mutedColor)),
+                      Text(
+                        FcmService.instance.statusNote,
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppConfig.textColor),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.refresh, color: AppConfig.primaryColor),
+                  onPressed: () => _fetchActiveOtp(),
+                  tooltip: 'Làm mới OTP',
                 ),
               ],
             ),
           ),
           const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: AppConfig.cardColor,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: AppConfig.borderColor),
-            ),
-            child: _loading
-                ? const Center(child: Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator()))
-                : _otpCode != null
-                    ? Column(
-                        children: [
-                          const Text(
-                            'MÃ OTP MỞ KHÓA XE',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 1.1,
-                              color: AppConfig.mutedColor,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Xe: ${_vehicleCode ?? '--'} · Kênh: ${_channel ?? 'APP'}',
-                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppConfig.textColor),
-                          ),
-                          const SizedBox(height: 20),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+          if (_loading)
+            Container(
+              padding: const EdgeInsets.all(42),
+              decoration: BoxDecoration(
+                color: AppConfig.cardColor,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: AppConfig.borderColor),
+              ),
+              child: const Center(child: CircularProgressIndicator()),
+            )
+          else if (_otpCode != null)
+            Container(
+              padding: const EdgeInsets.all(22),
+              decoration: BoxDecoration(
+                gradient: AppConfig.heroGradient,
+                borderRadius: BorderRadius.circular(22),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppConfig.primaryDark.withValues(alpha: 0.25),
+                    blurRadius: 20,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          'Xe ${_vehicleCode ?? '--'}',
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF4ADE80).withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          _channel ?? 'FCM+SMS',
+                          style: const TextStyle(color: Color(0xFF86EFAC), fontWeight: FontWeight.w800, fontSize: 11.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    'MÃ XÁC THỰC MỞ KHÓA XE',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.2,
+                      color: Colors.white.withValues(alpha: 0.8),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: digits
+                        .map(
+                          (ch) => Container(
+                            width: 44,
+                            height: 56,
+                            alignment: Alignment.center,
                             decoration: BoxDecoration(
-                              color: AppConfig.primaryColor.withValues(alpha: 0.07),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: AppConfig.primaryColor.withValues(alpha: 0.25)),
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(12),
                             ),
                             child: Text(
-                              spacedOtp,
+                              ch,
                               style: const TextStyle(
-                                fontSize: 38,
+                                fontSize: 28,
                                 fontWeight: FontWeight.w900,
-                                letterSpacing: 2,
-                                color: AppConfig.primaryDark,
+                                color: AppConfig.navyDark,
                               ),
                             ),
                           ),
-                          const SizedBox(height: 18),
-                          LinearProgressIndicator(
-                            value: (_remainingSec / 180).clamp(0.0, 1.0),
-                            minHeight: 8,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            'Hết hạn sau ${_formatCountdown(_remainingSec)}',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: _remainingSec <= 30 ? AppConfig.dangerColor : AppConfig.textColor,
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          OutlinedButton.icon(
-                            onPressed: () async {
-                              await Clipboard.setData(ClipboardData(text: _otpCode!));
-                              if (!context.mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('Đã sao chép mã OTP')),
-                              );
-                            },
-                            icon: const Icon(Icons.copy, size: 18),
-                            label: const Text('Sao chép mã OTP'),
-                          ),
-                        ],
-                      )
-                    : Column(
-                        children: [
-                          Icon(Icons.credit_card, size: 54, color: AppConfig.mutedColor.withValues(alpha: 0.6)),
-                          const SizedBox(height: 12),
-                          const Text(
-                            'Chưa có mã OTP đang hoạt động',
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppConfig.textColor),
-                          ),
-                          const SizedBox(height: 6),
-                          const Text(
-                            'Hãy quẹt thẻ RFID trên đầu đọc trong cabin xe. Mã OTP 6 số sẽ tự động hiển thị tại đây và gửi về SIM SMS.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 13, color: AppConfig.mutedColor, height: 1.45),
-                          ),
-                          const SizedBox(height: 16),
-                          FilledButton.icon(
-                            onPressed: () => _fetchActiveOtp(),
-                            icon: const Icon(Icons.refresh),
-                            label: const Text('Kiểm tra OTP ngay'),
-                          ),
-                        ],
+                        )
+                        .toList(),
+                  ),
+                  const SizedBox(height: 20),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: LinearProgressIndicator(
+                      value: (_remainingSec / 180).clamp(0.0, 1.0),
+                      minHeight: 7,
+                      backgroundColor: Colors.white.withValues(alpha: 0.2),
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        _remainingSec <= 30 ? const Color(0xFFFCA5A5) : const Color(0xFF4ADE80),
                       ),
-          ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Hiệu lực còn ${_formatCountdown(_remainingSec)} · Nhập 6 số + phím # trên xe',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: _remainingSec <= 30 ? const Color(0xFFFECACA) : Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: AppConfig.navyDark,
+                      ),
+                      onPressed: () async {
+                        final messenger = ScaffoldMessenger.of(context);
+                        await Clipboard.setData(ClipboardData(text: _otpCode!));
+                        if (!mounted) return;
+                        messenger.showSnackBar(const SnackBar(content: Text('Đã sao chép mã OTP')));
+                      },
+                      icon: const Icon(Icons.copy, size: 18),
+                      label: const Text('Sao chép mã OTP'),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            Container(
+              padding: const EdgeInsets.all(22),
+              decoration: BoxDecoration(
+                color: AppConfig.cardColor,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: AppConfig.borderColor),
+              ),
+              child: Column(
+                children: [
+                  Container(
+                    width: 64,
+                    height: 64,
+                    decoration: BoxDecoration(
+                      color: AppConfig.primaryColor.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: const Icon(Icons.contactless_rounded, size: 34, color: AppConfig.primaryColor),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Sẵn sàng nhận mã OTP cabin',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: AppConfig.textColor),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Chưa có phiên quẹt thẻ nào đang chờ xác thực.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 13, color: AppConfig.mutedColor),
+                  ),
+                  const SizedBox(height: 18),
+                  const Divider(height: 1),
+                  const SizedBox(height: 16),
+                  _buildStepTile('1', 'Nhận chuyến ở tab Chuyến đi', 'Kiểm tra chuyến được phân công và bấm "Nhận chuyến & Bắt đầu".'),
+                  _buildStepTile('2', 'Quẹt thẻ RFID trên xe', 'Hệ thống gửi đồng thời mã OTP 6 số lên App (FCM) và tin nhắn SIM.'),
+                  _buildStepTile('3', 'Nhập 6 số + phím # trên keypad', 'Mở khóa xe và bắt đầu ghi hành trình GPS + giám sát cabin.'),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () => _fetchActiveOtp(),
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Kiểm tra OTP ngay'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
     );
