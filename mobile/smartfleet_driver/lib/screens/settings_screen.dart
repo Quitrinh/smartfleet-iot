@@ -77,26 +77,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
     Widget? trailing,
     Color? color,
   }) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      leading: Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          color: (color ?? AppConfig.navyDark).withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(10),
+    return Material(
+      type: MaterialType.transparency,
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        leading: Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: (color ?? AppConfig.navyDark).withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(icon, color: color ?? AppConfig.navyDark, size: 20),
         ),
-        child: Icon(icon, color: color ?? AppConfig.navyDark, size: 20),
+        title: Text(title,
+            style: TextStyle(
+                fontWeight: FontWeight.w700, fontSize: 14.5, color: color)),
+        subtitle: subtitle == null
+            ? null
+            : Text(subtitle, style: const TextStyle(fontSize: 12.5)),
+        trailing: trailing ??
+            (onTap == null ? null : const Icon(Icons.chevron_right)),
+        onTap: onTap,
       ),
-      title: Text(title,
-          style: TextStyle(
-              fontWeight: FontWeight.w700, fontSize: 14.5, color: color)),
-      subtitle: subtitle == null
-          ? null
-          : Text(subtitle, style: const TextStyle(fontSize: 12.5)),
-      trailing:
-          trailing ?? (onTap == null ? null : const Icon(Icons.chevron_right)),
-      onTap: onTap,
     );
   }
 
