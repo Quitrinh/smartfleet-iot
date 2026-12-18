@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../config/app_config.dart';
 import '../services/api_service.dart';
 import '../services/fcm_service.dart';
+import '../widgets/sf_widgets.dart';
 
 class OtpScreen extends StatefulWidget {
   const OtpScreen({super.key});
@@ -21,6 +22,8 @@ class _OtpScreenState extends State<OtpScreen> {
   DateTime? _expiresAt;
   int _remainingSec = 0;
   bool _loading = true;
+  bool _fetching = false;
+  bool _loadFailed = false;
 
   Timer? _countdownTimer;
   Timer? _pollTimer;
@@ -67,14 +70,21 @@ class _OtpScreenState extends State<OtpScreen> {
 
   void _applyOtpData(Map<String, dynamic> data) {
     if (!mounted) return;
-    if (data['found'] == true && (data['otp_code'] ?? '').toString().isNotEmpty) {
-      final parsedExp = DateTime.tryParse((data['expires_at'] ?? '').toString());
+    if (data['found'] == true &&
+        (data['otp_code'] ?? '').toString().isNotEmpty) {
+      final parsedExp =
+          DateTime.tryParse((data['expires_at'] ?? '').toString());
       setState(() {
         _otpCode = data['otp_code'].toString();
         _vehicleCode = (data['vehicle_code'] ?? '').toString();
         _channel = (data['channel'] ?? 'FCM+SMS').toString();
-        _expiresAt = parsedExp?.toUtc();
+        // Without a parseable expiry, fall back to the 3-minute server window
+        // so a code is never shown without a countdown.
+        _expiresAt =
+            (parsedExp ?? DateTime.now().add(const Duration(seconds: 180)))
+                .toUtc();
         _loading = false;
+        _loadFailed = false;
       });
       _updateRemaining();
     } else {
@@ -83,17 +93,27 @@ class _OtpScreenState extends State<OtpScreen> {
         _expiresAt = null;
         _remainingSec = 0;
         _loading = false;
+        _loadFailed = false;
       });
     }
   }
 
   Future<void> _fetchActiveOtp({bool silent = false}) async {
+    if (_fetching) return;
+    _fetching = true;
     if (!silent && mounted) setState(() => _loading = true);
     try {
       final res = await ApiService.instance.getActiveOtp();
       _applyOtpData(res);
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          if (!silent) _loadFailed = true;
+        });
+      }
+    } finally {
+      _fetching = false;
     }
   }
 
@@ -119,7 +139,10 @@ class _OtpScreenState extends State<OtpScreen> {
             ),
             child: Text(
               numLabel,
-              style: const TextStyle(fontWeight: FontWeight.w800, color: AppConfig.primaryDark, fontSize: 13),
+              style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: AppConfig.primaryDark,
+                  fontSize: 13),
             ),
           ),
           const SizedBox(width: 12),
@@ -127,9 +150,15 @@ class _OtpScreenState extends State<OtpScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                Text(title,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, fontSize: 13.5)),
                 const SizedBox(height: 2),
-                Text(subtitle, style: const TextStyle(fontSize: 12.5, color: AppConfig.mutedColor, height: 1.35)),
+                Text(subtitle,
+                    style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppConfig.mutedColor,
+                        height: 1.35)),
               ],
             ),
           ),
@@ -161,13 +190,18 @@ class _OtpScreenState extends State<OtpScreen> {
                   width: 34,
                   height: 34,
                   decoration: BoxDecoration(
-                    color: (fcmReady ? AppConfig.successColor : AppConfig.primaryColor).withValues(alpha: 0.12),
+                    color: (fcmReady
+                            ? AppConfig.successColor
+                            : AppConfig.primaryColor)
+                        .withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Icon(
                     fcmReady ? Icons.notifications_active : Icons.sync,
                     size: 18,
-                    color: fcmReady ? AppConfig.successColor : AppConfig.primaryColor,
+                    color: fcmReady
+                        ? AppConfig.successColor
+                        : AppConfig.primaryColor,
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -175,16 +209,22 @@ class _OtpScreenState extends State<OtpScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Kênh nhận OTP tự động', style: TextStyle(fontSize: 11.5, color: AppConfig.mutedColor)),
+                      const Text('Kênh nhận OTP tự động',
+                          style: TextStyle(
+                              fontSize: 11.5, color: AppConfig.mutedColor)),
                       Text(
                         FcmService.instance.statusNote,
-                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppConfig.textColor),
+                        style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: AppConfig.textColor),
                       ),
                     ],
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.refresh, color: AppConfig.primaryColor),
+                  icon:
+                      const Icon(Icons.refresh, color: AppConfig.primaryColor),
                   onPressed: () => _fetchActiveOtp(),
                   tooltip: 'Làm mới OTP',
                 ),
@@ -193,14 +233,19 @@ class _OtpScreenState extends State<OtpScreen> {
           ),
           const SizedBox(height: 16),
           if (_loading)
-            Container(
-              padding: const EdgeInsets.all(42),
-              decoration: BoxDecoration(
-                color: AppConfig.cardColor,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: AppConfig.borderColor),
+            const SfCard(
+              padding: EdgeInsets.all(42),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_loadFailed && _otpCode == null)
+            SfCard(
+              child: SfStateMessage(
+                icon: Icons.cloud_off_rounded,
+                title: 'Không tải được mã OTP',
+                message: 'Kiểm tra kết nối mạng rồi thử lại.',
+                actionLabel: 'Thử lại',
+                onAction: () => _fetchActiveOtp(),
               ),
-              child: const Center(child: CircularProgressIndicator()),
             )
           else if (_otpCode != null)
             Container(
@@ -222,25 +267,33 @@ class _OtpScreenState extends State<OtpScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
                         decoration: BoxDecoration(
                           color: Colors.white.withValues(alpha: 0.16),
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
                           'Xe ${_vehicleCode ?? '--'}',
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12),
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12),
                         ),
                       ),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
                         decoration: BoxDecoration(
                           color: const Color(0xFF4ADE80).withValues(alpha: 0.2),
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
                           _channel ?? 'FCM+SMS',
-                          style: const TextStyle(color: Color(0xFF86EFAC), fontWeight: FontWeight.w800, fontSize: 11.5),
+                          style: const TextStyle(
+                              color: Color(0xFF86EFAC),
+                              fontWeight: FontWeight.w800,
+                              fontSize: 11.5),
                         ),
                       ),
                     ],
@@ -256,29 +309,44 @@ class _OtpScreenState extends State<OtpScreen> {
                     ),
                   ),
                   const SizedBox(height: 14),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: digits
-                        .map(
-                          (ch) => Container(
-                            width: 44,
-                            height: 56,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Text(
-                              ch,
-                              style: const TextStyle(
-                                fontSize: 28,
-                                fontWeight: FontWeight.w900,
-                                color: AppConfig.navyDark,
+                  Semantics(
+                    label: 'Mã OTP: ${(_otpCode ?? '').split('').join(' ')}',
+                    child: ExcludeSemantics(
+                      child: Row(
+                        children: [
+                          for (var i = 0; i < digits.length; i++) ...[
+                            if (i > 0) const SizedBox(width: 6),
+                            Expanded(
+                              child: AspectRatio(
+                                aspectRatio: 0.8,
+                                child: Container(
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(
+                                        AppConfig.radiusControl),
+                                  ),
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(4),
+                                      child: Text(
+                                        digits[i],
+                                        style: const TextStyle(
+                                          fontSize: 28,
+                                          fontWeight: FontWeight.w900,
+                                          color: AppConfig.navyDark,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
-                        )
-                        .toList(),
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 20),
                   ClipRRect(
@@ -288,7 +356,9 @@ class _OtpScreenState extends State<OtpScreen> {
                       minHeight: 7,
                       backgroundColor: Colors.white.withValues(alpha: 0.2),
                       valueColor: AlwaysStoppedAnimation<Color>(
-                        _remainingSec <= 30 ? const Color(0xFFFCA5A5) : const Color(0xFF4ADE80),
+                        _remainingSec <= 30
+                            ? const Color(0xFFFCA5A5)
+                            : const Color(0xFF4ADE80),
                       ),
                     ),
                   ),
@@ -298,7 +368,9 @@ class _OtpScreenState extends State<OtpScreen> {
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
-                      color: _remainingSec <= 30 ? const Color(0xFFFECACA) : Colors.white,
+                      color: _remainingSec <= 30
+                          ? const Color(0xFFFECACA)
+                          : Colors.white,
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -313,7 +385,8 @@ class _OtpScreenState extends State<OtpScreen> {
                         final messenger = ScaffoldMessenger.of(context);
                         await Clipboard.setData(ClipboardData(text: _otpCode!));
                         if (!mounted) return;
-                        messenger.showSnackBar(const SnackBar(content: Text('Đã sao chép mã OTP')));
+                        messenger.showSnackBar(const SnackBar(
+                            content: Text('Đã sao chép mã OTP')));
                       },
                       icon: const Icon(Icons.copy, size: 18),
                       label: const Text('Sao chép mã OTP'),
@@ -339,12 +412,16 @@ class _OtpScreenState extends State<OtpScreen> {
                       color: AppConfig.primaryColor.withValues(alpha: 0.1),
                       borderRadius: BorderRadius.circular(18),
                     ),
-                    child: const Icon(Icons.contactless_rounded, size: 34, color: AppConfig.primaryColor),
+                    child: const Icon(Icons.contactless_rounded,
+                        size: 34, color: AppConfig.primaryColor),
                   ),
                   const SizedBox(height: 14),
                   const Text(
                     'Sẵn sàng nhận mã OTP cabin',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: AppConfig.textColor),
+                    style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: AppConfig.textColor),
                   ),
                   const SizedBox(height: 6),
                   const Text(
@@ -355,9 +432,12 @@ class _OtpScreenState extends State<OtpScreen> {
                   const SizedBox(height: 18),
                   const Divider(height: 1),
                   const SizedBox(height: 16),
-                  _buildStepTile('1', 'Nhận chuyến ở tab Chuyến đi', 'Kiểm tra chuyến được phân công và bấm "Nhận chuyến & Bắt đầu".'),
-                  _buildStepTile('2', 'Quẹt thẻ RFID trên xe', 'Hệ thống gửi đồng thời mã OTP 6 số lên App (FCM) và tin nhắn SIM.'),
-                  _buildStepTile('3', 'Nhập 6 số + phím # trên keypad', 'Mở khóa xe và bắt đầu ghi hành trình GPS + giám sát cabin.'),
+                  _buildStepTile('1', 'Nhận chuyến ở tab Chuyến đi',
+                      'Kiểm tra chuyến được phân công và bấm "Nhận chuyến & Bắt đầu".'),
+                  _buildStepTile('2', 'Quẹt thẻ RFID trên xe',
+                      'Hệ thống gửi đồng thời mã OTP 6 số lên App (FCM) và tin nhắn SIM.'),
+                  _buildStepTile('3', 'Nhập 6 số + phím # trên keypad',
+                      'Mở khóa xe và bắt đầu ghi hành trình GPS + giám sát cabin.'),
                   const SizedBox(height: 6),
                   SizedBox(
                     width: double.infinity,

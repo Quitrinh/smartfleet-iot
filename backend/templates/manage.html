@@ -79,7 +79,8 @@
             gap: 8px;
             align-items: center;
         }
-        .uid-row input {
+        .uid-row input,
+        .uid-row select {
             flex: 1;
             min-width: 0;
         }
@@ -97,6 +98,15 @@
             white-space: nowrap;
         }
         .btn-scan-uid:hover { background: #dbeafe; }
+        .btn-scan-uid:disabled { opacity: .6; cursor: not-allowed; }
+        .enroll-box { border: 1px dashed #93c5fd; background: #f8fbff; border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+        .enroll-box h4 { margin: 0 0 4px; font-size: 14px; color: #1e3a8a; }
+        .enroll-box .hint { margin: 0 0 10px; font-size: 12.5px; color: #64748b; }
+        .enroll-status { margin-top: 10px; padding: 10px 12px; border-radius: 10px; font-size: 13.5px; background: #f1f5f9; color: #334155; }
+        .enroll-status.listening { background: #eff6ff; color: #1d4ed8; }
+        .enroll-status.found { background: #ecfdf5; color: #047857; }
+        .enroll-status.timeout { background: #fffbeb; color: #b45309; }
+        .enroll-status code { font-weight: 700; }
         .route-picker-box {
             margin-top: 12px;
             padding: 12px;
@@ -315,17 +325,24 @@
             <form id="rfidForm">
                 <input type="hidden" id="rfidEditId">
                 <div class="f-group">
-                    <label for="rfidUid">UID thẻ RFID (Hex) *</label>
-                    <div class="uid-row">
-                        <input id="rfidUid" type="text" placeholder="VD: 6B C8 99 8A" required>
-                        <button id="pullLatestRfidBtn" class="btn-scan-uid" type="button" title="Lấy UID thẻ vừa quẹt lên ESP32">
-                            <i class="fa-solid fa-wifi"></i> Lấy UID vừa quẹt
-                        </button>
+                    <div class="enroll-box">
+                        <h4>Đăng ký nhanh bằng cách quẹt thẻ</h4>
+                        <p class="hint">Chọn xe, bấm "Bắt đầu chờ quẹt", rồi quẹt thẻ MỚI tại xe đó. Chỉ thẻ chưa đăng ký trong 2 phút gần nhất mới được nhận.</p>
+                        <div class="uid-row">
+                            <select id="enrollVehicle" aria-label="Chọn xe để quẹt thẻ"></select>
+                            <button id="pullLatestRfidBtn" class="btn-scan-uid" type="button">
+                                <i class="fa-solid fa-wifi"></i> Bắt đầu chờ quẹt
+                            </button>
+                            <button id="cancelEnrollBtn" class="btn-ghost" type="button" hidden>Hủy</button>
+                        </div>
+                        <div id="enrollStatus" class="enroll-status" role="status" aria-live="polite" hidden></div>
                     </div>
+                    <label for="rfidUid">UID thẻ RFID (Hex) *</label>
+                    <input id="rfidUid" type="text" placeholder="VD: 6B C8 99 8A (hoặc nhập tay)" required>
                 </div>
                 <div class="f-group">
                     <label for="rfidDriver">Gán cho tài xế</label>
-                    <select id="rfidDriver"><option value="">-- Chưa gán (Thu hồi) --</option></select>
+                    <select id="rfidDriver"><option value="">-- Chưa gán (thẻ trống, chưa có chủ) --</option></select>
                 </div>
                 <div class="f-group">
                     <label for="rfidStatus">Trạng thái thẻ</label>
@@ -526,7 +543,13 @@ async function loadAll() {
 
 function populateSelects() {
     const drvOpts = cacheDrivers.map(d => `<option value="${d.id}">${esc(d.driver_code)} — ${esc(d.full_name)}</option>`).join("");
-    document.getElementById("rfidDriver").innerHTML = `<option value="">-- Chưa gán (Thu hồi) --</option>` + drvOpts;
+    document.getElementById("rfidDriver").innerHTML = `<option value="">-- Chưa gán (thẻ trống, chưa có chủ) --</option>` + drvOpts;
+    const enrollSel = document.getElementById("enrollVehicle");
+    const prevEnroll = enrollSel.value;
+    enrollSel.innerHTML = cacheVehicles.length
+        ? cacheVehicles.map(v => `<option value="${esc(v.device_id)}">${esc(v.vehicle_code)} (${esc(v.device_id)})</option>`).join("")
+        : `<option value="">Chưa có phương tiện</option>`;
+    if (prevEnroll) enrollSel.value = prevEnroll;
     document.getElementById("tripDriver").innerHTML = drvOpts || `<option value="">Chưa có tài xế</option>`;
 
     const vehOpts = cacheVehicles.map(v => `<option value="${v.id}">${esc(v.vehicle_code)} (${esc(v.device_id)})</option>`).join("");
@@ -787,18 +810,71 @@ window.toggleVehicleStatus = async (id, nextStatus) => {
     } catch (err) { showToast(err.message, true); }
 };
 
-document.getElementById("pullLatestRfidBtn").addEventListener("click", async () => {
-    try {
-        const res = await apiJson("/api/admin/rfid-cards/latest-scanned");
-        if (!res.found || !res.rfid_uid) {
-            showToast("Chưa thấy lượt quẹt thẻ nào mới trên thiết bị!", true);
-            return;
-        }
-        document.getElementById("rfidUid").value = res.rfid_uid;
-        showToast("Đã lấy UID vừa quẹt: " + res.rfid_uid);
-    } catch (err) {
-        showToast("Lỗi lấy UID: " + err.message, true);
+// ---- RFID enrollment: arm a short capture window, poll for an UNREGISTERED card ----
+const ENROLL_TIMEOUT_MS = 90000;
+const ENROLL_POLL_MS = 2000;
+let enrollTimer = null;
+let enrollDeadline = 0;
+
+function setEnrollStatus(text, cls) {
+    const el = document.getElementById("enrollStatus");
+    el.hidden = !text;
+    el.className = "enroll-status" + (cls ? " " + cls : "");
+    el.innerHTML = text || "";
+}
+
+function stopEnroll() {
+    clearInterval(enrollTimer);
+    enrollTimer = null;
+    document.getElementById("pullLatestRfidBtn").disabled = false;
+    document.getElementById("enrollVehicle").disabled = false;
+    document.getElementById("cancelEnrollBtn").hidden = true;
+}
+
+async function pollEnroll(deviceId, startedAt) {
+    const remaining = Math.max(0, Math.ceil((enrollDeadline - Date.now()) / 1000));
+    if (remaining <= 0) {
+        stopEnroll();
+        setEnrollStatus("Hết thời gian chờ. Bấm \"Bắt đầu chờ quẹt\" để thử lại.", "timeout");
+        return;
     }
+    setEnrollStatus(`Đang chờ quẹt thẻ mới tại <strong>${esc(deviceId)}</strong>... còn ${remaining}s`, "listening");
+    try {
+        const windowSec = Math.min(600, Math.ceil((Date.now() - startedAt) / 1000) + 5);
+        const res = await apiJson(
+            "/api/admin/rfid-cards/latest-scanned?device_id=" + encodeURIComponent(deviceId) + "&window=" + windowSec
+        );
+        if (!enrollTimer) return;
+        if (res.found && res.rfid_uid) {
+            stopEnroll();
+            document.getElementById("rfidUid").value = res.rfid_uid;
+            setEnrollStatus(`Đã nhận thẻ mới <code>${esc(res.rfid_uid)}</code>. Chọn tài xế rồi bấm "Lưu thẻ RFID" để xác nhận.`, "found");
+            document.getElementById("rfidDriver").focus();
+        }
+    } catch (err) {
+        if (enrollTimer) setEnrollStatus("Lỗi khi chờ quẹt thẻ: " + esc(err.message), "timeout");
+    }
+}
+
+document.getElementById("pullLatestRfidBtn").addEventListener("click", () => {
+    const deviceId = document.getElementById("enrollVehicle").value;
+    if (!deviceId) {
+        showToast("Hãy chọn xe để chờ quẹt thẻ!", true);
+        return;
+    }
+    stopEnroll();
+    const startedAt = Date.now();
+    enrollDeadline = startedAt + ENROLL_TIMEOUT_MS;
+    document.getElementById("pullLatestRfidBtn").disabled = true;
+    document.getElementById("enrollVehicle").disabled = true;
+    document.getElementById("cancelEnrollBtn").hidden = false;
+    enrollTimer = setInterval(() => pollEnroll(deviceId, startedAt), ENROLL_POLL_MS);
+    pollEnroll(deviceId, startedAt);
+});
+
+document.getElementById("cancelEnrollBtn").addEventListener("click", () => {
+    stopEnroll();
+    setEnrollStatus("Đã hủy chờ quẹt thẻ.", "");
 });
 
 let pickMode = "origin";

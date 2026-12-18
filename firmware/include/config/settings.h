@@ -56,6 +56,8 @@
 // ============================================================
 
 #define AUTH_PIN_MAX_LEN                8
+#define AUTH_OTP_LENGTH                 6                      // OTP động luôn gồm đúng 6 số
+#define AUTH_RFID_RECOVERY_INTERVAL_MS  5000UL                 // Chu kỳ kiểm tra/khôi phục đầu đọc RC522
 #define AUTH_MAX_FAILED_ATTEMPTS        3
 #define AUTH_LOCKOUT_DURATION_MS        (15UL * 60UL * 1000UL) // Khóa 15 phút khi sai 3 lần
 #define AUTH_USE_DYNAMIC_OTP            1                      // 1: Quẹt thẻ -> cấp OTP 6 số (FCM/SMS); 0: PIN tĩnh
@@ -85,4 +87,12 @@
 #define CAMERA_VFLIP                    0
 #define CAMERA_HMIRROR                  0
 
-// =======================
+// ============================================================
+// LCD
+// ============================================================
+
+#define LCD_I2C_ADDRESS                 0x27
+#define LCD_COLUMNS                     16
+#define LCD_ROWS                        2
+
+#endif

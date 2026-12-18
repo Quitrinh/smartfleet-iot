@@ -5,5 +5,7 @@
 
 bool initRFID();
 bool readRFID(String &uid);
+bool rfidReaderOK();
+bool recoverRFID();
 
 #endif

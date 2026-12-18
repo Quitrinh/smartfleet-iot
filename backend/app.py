@@ -3571,6 +3571,20 @@ app.register_blueprint(
     create_driver_blueprint(
         get_db_connection=get_db_connection,
         secret_key=app.secret_key,
+        camera_history_dir=CAMERA_HISTORY_DIR,
+        read_json_safe=_read_json_safe,
+    )
+)
+
+try:
+    from web_auth_routes import create_web_auth_blueprint
+except ImportError:
+    from backend.web_auth_routes import create_web_auth_blueprint
+
+app.register_blueprint(
+    create_web_auth_blueprint(
+        get_db_connection=get_db_connection,
+        admin_api_required=admin_api_required,
     )
 )
 

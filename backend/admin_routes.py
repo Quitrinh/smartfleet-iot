@@ -34,6 +34,12 @@ def _compact_rfid_uid(raw_uid):
     return re.sub(r"[^0-9A-Za-z]", "", str(raw_uid or "")).upper()
 
 
+def _is_valid_uid(uid):
+    """ISO14443 UIDs are 4, 7 or 10 bytes of hex."""
+    compact = _compact_rfid_uid(uid)
+    return len(compact) in (8, 14, 20) and re.fullmatch(r"[0-9A-F]+", compact) is not None
+
+
 def _ensure_deleted_alerts_table(cur):
     cur.execute(
         """
@@ -359,24 +365,63 @@ def create_admin_blueprint(
     @bp.get("/api/admin/rfid-cards/latest-scanned")
     @admin_api_required
     def admin_latest_scanned_rfid():
+        """Return the newest recent scan of an UNREGISTERED card at one vehicle.
+
+        Query params:
+          device_id  (required) vehicle device the admin is enrolling at
+          window     (optional) look-back seconds, 10..600, default 120
+          after_id   (optional) only events with id greater than this value
+        """
+        device_id = str(request.args.get("device_id", "")).strip()
+        if not device_id:
+            return jsonify(status="error", reason="MISSING_DEVICE_ID", message="Cần chọn xe để chờ quét thẻ"), 400
+        try:
+            window = int(request.args.get("window", 120))
+            after_id = int(request.args.get("after_id", 0))
+        except (TypeError, ValueError):
+            return jsonify(status="error", reason="INVALID_PARAMS"), 400
+        window = max(10, min(window, 600))
+        after_id = max(0, after_id)
+
         try:
             with get_db_connection() as conn:
                 with conn.cursor() as cur:
                     cur.execute(
                         """
-                        SELECT rfid_uid, reason, created_at
-                        FROM access_logs
-                        WHERE rfid_uid IS NOT NULL AND TRIM(rfid_uid) <> ''
-                        ORDER BY created_at DESC, id DESC
+                        SELECT a.id, a.rfid_uid, a.reason, a.created_at, v.device_id
+                        FROM access_logs a
+                        JOIN vehicles v ON v.id = a.vehicle_id
+                        WHERE v.device_id = %s
+                          AND a.id > %s
+                          AND a.granted = FALSE
+                          AND a.reason = 'RFID_NOT_FOUND'
+                          AND a.rfid_uid IS NOT NULL AND TRIM(a.rfid_uid) <> ''
+                          AND a.created_at >= NOW() - (%s * INTERVAL '1 second')
+                        ORDER BY a.created_at DESC, a.id DESC
                         LIMIT 1
-                        """
+                        """,
+                        (device_id, after_id, window),
                     )
                     row = cur.fetchone()
-            if row is None:
+                    registered = False
+                    if row is not None:
+                        cur.execute(
+                            """
+                            SELECT 1
+                            FROM rfid_cards
+                            WHERE REPLACE(REPLACE(REPLACE(UPPER(uid), ' ', ''), ':', ''), '-', '') = %s
+                            LIMIT 1
+                            """,
+                            (_compact_rfid_uid(row["rfid_uid"]),),
+                        )
+                        registered = cur.fetchone() is not None
+            if row is None or registered:
                 return jsonify(status="ok", found=False), 200
             return jsonify(
                 status="ok",
                 found=True,
+                event_id=row["id"],
+                device_id=row["device_id"],
                 rfid_uid=_normalize_rfid_uid(row["rfid_uid"]),
                 reason=row["reason"],
                 created_at=row["created_at"].isoformat() if row["created_at"] else None,
@@ -424,12 +469,21 @@ def create_admin_blueprint(
 
         if not uid:
             return jsonify(status="error", reason="MISSING_UID", message="Cần nhập UID thẻ RFID"), 400
+        if not _is_valid_uid(uid):
+            return jsonify(status="error", reason="INVALID_UID", message="UID phải là hex (4, 7 hoặc 10 byte)"), 400
 
-        driver_id_val = int(driver_id) if driver_id not in (None, "", "null") else None
+        try:
+            driver_id_val = int(driver_id) if driver_id not in (None, "", "null") else None
+        except (TypeError, ValueError):
+            return jsonify(status="error", reason="INVALID_DRIVER_ID"), 400
 
         try:
             with get_db_connection() as conn:
                 with conn.cursor() as cur:
+                    if driver_id_val is not None:
+                        cur.execute("SELECT 1 FROM driver_profiles WHERE id = %s", (driver_id_val,))
+                        if cur.fetchone() is None:
+                            return jsonify(status="error", reason="DRIVER_NOT_FOUND", message="Không tìm thấy tài xế"), 404
                     cur.execute(
                         """
                         SELECT id
@@ -482,12 +536,21 @@ def create_admin_blueprint(
                         return jsonify(status="error", reason="CARD_NOT_FOUND"), 404
 
                     new_uid = _normalize_rfid_uid(uid_raw) if uid_raw else existing["uid"]
+                    if uid_raw and not _is_valid_uid(new_uid):
+                        return jsonify(status="error", reason="INVALID_UID", message="UID phải là hex (4, 7 hoặc 10 byte)"), 400
                     new_status = str(status_raw).strip().upper() if status_raw else existing["status"]
                     if new_status not in ("ACTIVE", "LOCKED", "REVOKED"):
-                        new_status = existing["status"]
+                        return jsonify(status="error", reason="INVALID_STATUS"), 400
 
                     if has_driver_key:
-                        new_driver_id = int(driver_id) if driver_id not in (None, "", "null") else None
+                        try:
+                            new_driver_id = int(driver_id) if driver_id not in (None, "", "null") else None
+                        except (TypeError, ValueError):
+                            return jsonify(status="error", reason="INVALID_DRIVER_ID"), 400
+                        if new_driver_id is not None:
+                            cur.execute("SELECT 1 FROM driver_profiles WHERE id = %s", (new_driver_id,))
+                            if cur.fetchone() is None:
+                                return jsonify(status="error", reason="DRIVER_NOT_FOUND", message="Không tìm thấy tài xế"), 404
                     else:
                         new_driver_id = existing["driver_id"]
 

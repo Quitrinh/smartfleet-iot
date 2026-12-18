@@ -52,6 +52,7 @@ static void processAuthRequest(
 )
 {
     AuthResponseMsg resp = {};
+    resp.seq = req.seq;
     SharedAppState snap = getAppStateSnapshot();
 
     if (!modemReady)
@@ -564,4 +565,106 @@ void taskGSM(void *pv)
             bool faceDetected = false;
             double lat = 0.0;
             double lng = 0.0;
-          
+            float perclos = 0.0f;
+            uint32_t eyeMs = 0;
+
+            if (copyPublishedCameraFrame(
+                    localJpegBuf,
+                    uploadCap,
+                    jpegLen,
+                    tripId,
+                    isDrowsy,
+                    faceDetected,
+                    lat,
+                    lng,
+                    perclos,
+                    eyeMs) &&
+                tripId > 0)
+            {
+                SharedAppState snap = getAppStateSnapshot();
+                CameraUploadResult camRes = postCameraImage(
+                    String(snap.deviceId),
+                    tripId,
+                    localJpegBuf,
+                    jpegLen,
+                    false,
+                    faceDetected,
+                    perclos,
+                    eyeMs,
+                    true
+                );
+                if (!camRes.requestOK)
+                {
+                    consecutiveNetErrors++;
+                }
+                else
+                {
+                    consecutiveNetErrors = 0;
+                }
+            }
+        }
+
+        // --------------------------------------------------------
+        // 6. ƯU TIÊN 5: KIỂM TRA LỆNH CHỤP TỪ ADMIN (MỖI 8 GIÂY)
+        // --------------------------------------------------------
+        {
+            SharedAppState snap = getAppStateSnapshot();
+            if (
+                snap.tripActive &&
+                net4GReady &&
+                uxQueueMessagesWaiting(authRequestQueue) == 0 &&
+                (uint32_t)(now - lastCmdPollMs) >= CAMERA_CMD_POLL_INTERVAL_MS
+            )
+            {
+                lastCmdPollMs = now;
+                if (checkCameraCaptureCommand(String(snap.deviceId)))
+                {
+                    Serial.println("[ADMIN CMD] Capture requested -> notifying Core 1");
+                    if (systemEvents)
+                    {
+                        xEventGroupSetBits(systemEvents, BIT_ADMIN_CAPTURE_REQ);
+                    }
+                }
+            }
+        }
+
+        // QUAN TRỌNG: xClearOnExit = pdFALSE để KHÔNG tự xóa mất cờ sự kiện trước vòng lặp mới!
+        if (systemEvents)
+        {
+            xEventGroupWaitBits(
+                systemEvents,
+                BIT_NEED_SIM | BIT_DROWSY_UPLOAD_REQ | BIT_LIVE_CAM_UPLOAD_REQ,
+                pdFALSE,
+                pdFALSE,
+                pdMS_TO_TICKS(100)
+            );
+            xEventGroupClearBits(systemEvents, BIT_NEED_SIM);
+        }
+        else
+        {
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+    }
+}
+
+bool createTaskGSM()
+{
+    BaseType_t result = xTaskCreatePinnedToCore(
+        taskGSM,
+        "taskGSM",
+        10240,  // Stack rộng cho xử lý chuỗi AT HTTPS & JSON
+        NULL,
+        2,
+        NULL,
+        0       // Pin vào Core 0 để Core 1 hoàn toàn rảnh chạy Camera + AI
+    );
+
+    if (result != pdPASS)
+    {
+        Serial.println("[ERROR] Cannot create taskGSM on Core 0");
+        return false;
+    }
+
+    Serial.println("[OK] taskGSM pinned to Core 0");
+    return true;
+}

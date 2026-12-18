@@ -35,7 +35,10 @@ class _TripsScreenState extends State<TripsScreen> {
       if (res['status'] == 'ok') {
         final rawList = (res['trips'] as List?) ?? [];
         setState(() {
-          _trips = rawList.whereType<Map>().map((e) => e.cast<String, dynamic>()).toList();
+          _trips = rawList
+              .whereType<Map>()
+              .map((e) => e.cast<String, dynamic>())
+              .toList();
           _loading = false;
         });
       } else {
@@ -62,11 +65,17 @@ class _TripsScreenState extends State<TripsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: const Text('Nhận & Bắt đầu chuyến đi?', style: TextStyle(fontWeight: FontWeight.w800)),
-        content: Text('Xác nhận nhận chuyến $code trên xe $vehicle và chuyển sang trạng thái ĐANG CHẠY?'),
+        title: const Text('Nhận & Bắt đầu chuyến đi?',
+            style: TextStyle(fontWeight: FontWeight.w800)),
+        content: Text(
+            'Xác nhận nhận chuyến $code trên xe $vehicle và chuyển sang trạng thái ĐANG CHẠY?'),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Hủy')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Bắt đầu ngay')),
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Hủy')),
+          FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Bắt đầu ngay')),
         ],
       ),
     );
@@ -78,11 +87,14 @@ class _TripsScreenState extends State<TripsScreen> {
     if (res['status'] == 'ok' && res['started'] == true) {
       await _loadTrips();
       messenger.showSnackBar(
-        SnackBar(content: Text('Đã nhận chuyến $code. Quẹt thẻ RFID trên xe để mở khóa!')),
+        SnackBar(
+            content: Text(
+                'Đã nhận chuyến $code. Quẹt thẻ RFID trên xe để mở khóa!')),
       );
     } else {
       messenger.showSnackBar(
-        SnackBar(content: Text('Không nhận được chuyến: ${res['reason'] ?? 'Lỗi'}')),
+        SnackBar(
+            content: Text('Không nhận được chuyến: ${res['reason'] ?? 'Lỗi'}')),
       );
     }
   }
@@ -95,12 +107,16 @@ class _TripsScreenState extends State<TripsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: const Text('Hoàn thành chuyến đi?', style: TextStyle(fontWeight: FontWeight.w800)),
+        title: const Text('Hoàn thành chuyến đi?',
+            style: TextStyle(fontWeight: FontWeight.w800)),
         content: Text('Xác nhận đã giao xong và kết thúc chuyến $code?'),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Chưa')),
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Chưa')),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppConfig.successColor),
+            style:
+                FilledButton.styleFrom(backgroundColor: AppConfig.successColor),
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('Hoàn thành'),
           ),
@@ -114,10 +130,12 @@ class _TripsScreenState extends State<TripsScreen> {
     if (!mounted) return;
     if (res['status'] == 'ok' && res['completed'] == true) {
       await _loadTrips();
-      messenger.showSnackBar(SnackBar(content: Text('Đã hoàn thành chuyến $code!')));
+      messenger
+          .showSnackBar(SnackBar(content: Text('Đã hoàn thành chuyến $code!')));
     } else {
       messenger.showSnackBar(
-        SnackBar(content: Text('Chưa thể hoàn thành: ${res['reason'] ?? 'Lỗi'}')),
+        SnackBar(
+            content: Text('Chưa thể hoàn thành: ${res['reason'] ?? 'Lỗi'}')),
       );
     }
   }
@@ -128,9 +146,11 @@ class _TripsScreenState extends State<TripsScreen> {
     if (!mounted) return;
     if (res['status'] == 'ok') {
       await _loadTrips();
-      messenger.showSnackBar(SnackBar(content: Text('Đã cập nhật điểm giao: $status')));
+      messenger.showSnackBar(
+          SnackBar(content: Text('Đã cập nhật điểm giao: $status')));
     } else {
-      messenger.showSnackBar(SnackBar(content: Text('Không cập nhật được: ${res['reason'] ?? 'Lỗi'}')));
+      messenger.showSnackBar(SnackBar(
+          content: Text('Không cập nhật được: ${res['reason'] ?? 'Lỗi'}')));
     }
   }
 
@@ -142,19 +162,25 @@ class _TripsScreenState extends State<TripsScreen> {
 
     Map<String, dynamic>? targetStop;
     for (final s in stops) {
-      if (s['latitude'] != null && s['longitude'] != null && s['status'] != 'DELIVERED') {
+      if (s['latitude'] != null &&
+          s['longitude'] != null &&
+          s['status'] != 'DELIVERED') {
         targetStop = s;
         if (s['stop_type'] != 'ORIGIN') break;
       }
     }
 
     Uri uri;
-    if (targetStop != null && targetStop['latitude'] != null && targetStop['longitude'] != null) {
+    if (targetStop != null &&
+        targetStop['latitude'] != null &&
+        targetStop['longitude'] != null) {
       final lat = targetStop['latitude'];
       final lng = targetStop['longitude'];
-      uri = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=$lat,$lng');
+      uri = Uri.parse(
+          'https://www.google.com/maps/dir/?api=1&destination=$lat,$lng');
     } else {
-      final dest = Uri.encodeComponent((trip['destination_name'] ?? '').toString());
+      final dest =
+          Uri.encodeComponent((trip['destination_name'] ?? '').toString());
       uri = Uri.parse('https://www.google.com/maps/search/?api=1&query=$dest');
     }
     await launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -182,9 +208,12 @@ class _TripsScreenState extends State<TripsScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.cloud_off, size: 48, color: AppConfig.dangerColor),
+              const Icon(Icons.cloud_off,
+                  size: 48, color: AppConfig.dangerColor),
               const SizedBox(height: 10),
-              Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: AppConfig.dangerColor)),
+              Text(_error!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: AppConfig.dangerColor)),
               const SizedBox(height: 14),
               FilledButton(onPressed: _loadTrips, child: const Text('Thử lại')),
             ],
@@ -200,12 +229,16 @@ class _TripsScreenState extends State<TripsScreen> {
           padding: const EdgeInsets.all(32),
           children: [
             const SizedBox(height: 70),
-            Icon(Icons.local_shipping_outlined, size: 60, color: AppConfig.mutedColor.withValues(alpha: 0.5)),
+            Icon(Icons.local_shipping_outlined,
+                size: 60, color: AppConfig.mutedColor.withValues(alpha: 0.5)),
             const SizedBox(height: 14),
             const Text(
               'Chưa có chuyến đi được phân công',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppConfig.textColor),
+              style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: AppConfig.textColor),
             ),
             const SizedBox(height: 6),
             const Text(
@@ -263,7 +296,8 @@ class _TripsScreenState extends State<TripsScreen> {
                 Row(
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
                         color: AppConfig.primaryColor.withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(8),
@@ -279,14 +313,18 @@ class _TripsScreenState extends State<TripsScreen> {
                     ),
                     const Spacer(),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
                         color: badgeColor.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
                         badgeText,
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: badgeColor),
+                        style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: badgeColor),
                       ),
                     ),
                   ],
@@ -297,9 +335,12 @@ class _TripsScreenState extends State<TripsScreen> {
                   children: [
                     Column(
                       children: [
-                        const Icon(Icons.trip_origin, size: 16, color: AppConfig.successColor),
-                        Container(width: 2, height: 18, color: AppConfig.borderColor),
-                        const Icon(Icons.location_on, size: 17, color: AppConfig.dangerColor),
+                        const Icon(Icons.trip_origin,
+                            size: 16, color: AppConfig.successColor),
+                        Container(
+                            width: 2, height: 18, color: AppConfig.borderColor),
+                        const Icon(Icons.location_on,
+                            size: 17, color: AppConfig.dangerColor),
                       ],
                     ),
                     const SizedBox(width: 10),
@@ -309,12 +350,14 @@ class _TripsScreenState extends State<TripsScreen> {
                         children: [
                           Text(
                             (t['origin_name'] ?? 'Điểm xuất phát').toString(),
-                            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                            style: const TextStyle(
+                                fontSize: 13.5, fontWeight: FontWeight.w700),
                           ),
                           const SizedBox(height: 12),
                           Text(
                             (t['destination_name'] ?? 'Điểm đến').toString(),
-                            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                            style: const TextStyle(
+                                fontSize: 13.5, fontWeight: FontWeight.w700),
                           ),
                         ],
                       ),
@@ -325,41 +368,75 @@ class _TripsScreenState extends State<TripsScreen> {
                   const Divider(height: 22),
                   const Text(
                     'ĐIỂM GIAO HÀNG',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppConfig.mutedColor),
+                    style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: AppConfig.mutedColor),
                   ),
                   const SizedBox(height: 8),
                   for (final s in stops)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(
-                            s['status'] == 'DELIVERED'
-                                ? Icons.check_circle
-                                : (s['status'] == 'ARRIVED' ? Icons.location_on : Icons.radio_button_unchecked),
-                            size: 18,
-                            color: s['status'] == 'DELIVERED'
-                                ? AppConfig.successColor
-                                : (s['status'] == 'ARRIVED' ? AppConfig.warningColor : AppConfig.mutedColor),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Icon(
+                              s['status'] == 'DELIVERED'
+                                  ? Icons.check_circle
+                                  : (s['status'] == 'ARRIVED'
+                                      ? Icons.location_on
+                                      : Icons.radio_button_unchecked),
+                              size: 18,
+                              semanticLabel: s['status'] == 'DELIVERED'
+                                  ? 'Đã giao'
+                                  : (s['status'] == 'ARRIVED'
+                                      ? 'Đã đến'
+                                      : 'Chờ giao'),
+                              color: s['status'] == 'DELIVERED'
+                                  ? AppConfig.successColor
+                                  : (s['status'] == 'ARRIVED'
+                                      ? AppConfig.warningColor
+                                      : AppConfig.mutedColor),
+                            ),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: Text(
-                              '${s['stop_order']}. ${s['name']}',
-                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${s['stop_order']}. ${s['name']}',
+                                  style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600),
+                                ),
+                                if (s['stop_type'] != 'ORIGIN' &&
+                                    s['status'] != 'DELIVERED')
+                                  Wrap(
+                                    spacing: 4,
+                                    children: [
+                                      if (s['status'] == 'PENDING')
+                                        TextButton(
+                                          style: TextButton.styleFrom(
+                                              minimumSize: const Size(48, 44)),
+                                          onPressed: () => _updateStop(
+                                              s['id'] as int, 'ARRIVED'),
+                                          child: const Text('Đã đến'),
+                                        ),
+                                      TextButton(
+                                        style: TextButton.styleFrom(
+                                            minimumSize: const Size(48, 44)),
+                                        onPressed: () => _updateStop(
+                                            s['id'] as int, 'DELIVERED'),
+                                        child: const Text('Đã giao'),
+                                      ),
+                                    ],
+                                  ),
+                              ],
                             ),
                           ),
-                          if (s['stop_type'] != 'ORIGIN' && s['status'] != 'DELIVERED') ...[
-                            if (s['status'] == 'PENDING')
-                              TextButton(
-                                onPressed: () => _updateStop(s['id'] as int, 'ARRIVED'),
-                                child: const Text('Đã đến'),
-                              ),
-                            TextButton(
-                              onPressed: () => _updateStop(s['id'] as int, 'DELIVERED'),
-                              child: const Text('Đã giao'),
-                            ),
-                          ],
                         ],
                       ),
                     ),
@@ -379,7 +456,8 @@ class _TripsScreenState extends State<TripsScreen> {
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(
-                      style: FilledButton.styleFrom(backgroundColor: AppConfig.successColor),
+                      style: FilledButton.styleFrom(
+                          backgroundColor: AppConfig.successColor),
                       onPressed: () => _confirmAndCompleteTrip(t),
                       icon: const Icon(Icons.task_alt_rounded, size: 19),
                       label: const Text('Hoàn thành chuyến'),
@@ -400,7 +478,8 @@ class _TripsScreenState extends State<TripsScreen> {
                     Expanded(
                       child: OutlinedButton.icon(
                         onPressed: () => _openGoogleMaps(t),
-                        icon: const Icon(Icons.navigation_outlined, size: 18, color: AppConfig.primaryColor),
+                        icon: const Icon(Icons.navigation_outlined,
+                            size: 18, color: AppConfig.primaryColor),
                         label: const Text('Google Maps'),
                       ),
                     ),

@@ -41,7 +41,7 @@
 html,
 body {
     font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background: var(--sf-bg);
+    background: var(--sf-bg) url("../img/topo-tile.svg") 0 0 / 480px 480px repeat;
     color: var(--sf-text);
     -webkit-font-smoothing: antialiased;
 }
@@ -147,14 +147,13 @@ body {
 .sf-brand-icon {
     width: 40px;
     height: 40px;
-    border-radius: 11px;
-    background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
-    box-shadow: 0 6px 16px rgba(37, 99, 235, 0.35);
+    border-radius: 9px;
+    background: #fbbf24;
+    color: #0f172a;
     display: flex;
     align-items: center;
     justify-content: center;
     font-size: 17px;
-    color: #ffffff;
     flex-shrink: 0;
 }
 
@@ -364,6 +363,127 @@ body {
     color: #fecaca;
 }
 
+.sf-password-btn {
+    margin-bottom: 8px;
+}
+
+.sf-password-btn:hover {
+    background: rgba(251, 191, 36, 0.14);
+    border-color: rgba(251, 191, 36, 0.4);
+    color: #fde68a;
+}
+
+/* ---- Password change modal ---- */
+
+.sf-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(15, 23, 42, 0.6);
+}
+
+.sf-modal-backdrop.open {
+    display: flex;
+}
+
+.sf-modal {
+    width: 100%;
+    max-width: 420px;
+    padding: 26px;
+    background: #ffffff;
+    border: 1px solid var(--sf-border);
+    border-top: 4px solid #0f172a;
+    border-radius: 10px;
+    box-shadow: 0 20px 50px rgba(15, 23, 42, 0.3);
+    color: var(--sf-text);
+}
+
+.sf-modal h3 {
+    margin: 0 0 4px;
+    font-size: 17px;
+    font-weight: 800;
+}
+
+.sf-modal p {
+    margin: 0 0 16px;
+    font-size: 13px;
+    color: var(--sf-text-muted);
+}
+
+.sf-modal label {
+    display: block;
+    margin: 12px 0 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--sf-text-secondary);
+}
+
+.sf-modal input {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 14px;
+    background: #f8fafc;
+    color: var(--sf-text);
+    outline: none;
+}
+
+.sf-modal input:focus {
+    background: #ffffff;
+    border-color: var(--sf-primary);
+}
+
+.sf-modal-msg {
+    min-height: 20px;
+    margin-top: 12px;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.sf-modal-msg.error {
+    color: var(--sf-danger);
+}
+
+.sf-modal-msg.ok {
+    color: var(--sf-success);
+}
+
+.sf-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 16px;
+}
+
+.sf-modal-actions button {
+    padding: 9px 16px;
+    border-radius: 8px;
+    border: 1px solid var(--sf-border);
+    background: #ffffff;
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--sf-text-secondary);
+    cursor: pointer;
+}
+
+.sf-modal-actions button.primary {
+    background: #0f172a;
+    border-color: #0f172a;
+    color: #ffffff;
+}
+
+.sf-modal-actions button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
 /* ============================================================
    UNIFIED MAIN CONTENT & HEADERS
    ============================================================ */
@@ -376,7 +496,7 @@ body {
     margin-left: var(--sf-sidebar-width) !important;
     min-height: 100vh;
     padding: 28px 32px 40px !important;
-    background: var(--sf-bg);
+    background: var(--sf-bg) url("../img/topo-tile.svg") 0 0 / 480px 480px repeat;
 }
 
 .page-header,

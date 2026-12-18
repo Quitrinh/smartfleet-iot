@@ -383,4 +383,24 @@ bool copyPublishedCameraFrame(
 
     if (gCamFrame.len == 0 || gCamFrame.len > destCapacity)
     {
-      
+        xSemaphoreGive(cameraBufMutex);
+        return false;
+    }
+
+    memcpy(destBuf, gCamFrame.buf, gCamFrame.len);
+    outLen = gCamFrame.len;
+    outTripId = gCamFrame.tripId;
+    outIsDrowsyEvent = gCamFrame.isDrowsyEvent;
+    outFaceDetected = gCamFrame.faceDetected;
+    outLat = gCamFrame.eventLat;
+    outLng = gCamFrame.eventLng;
+    outPerclosPct = gCamFrame.perclosPct;
+    outEyeClosedMs = gCamFrame.eyeClosedMs;
+
+    // Đánh dấu đã lấy ra để sẵn sàng nhận frame mới
+    gCamFrame.len = 0;
+    gCamFrame.isDrowsyEvent = false;
+
+    xSemaphoreGive(cameraBufMutex);
+    return true;
+}

@@ -80,8 +80,10 @@ class FcmService {
   }
 
   void _handleIncomingMessage(Map<String, dynamic> data) {
-    if (data['type'] == 'TRIP_OTP' && (data['otp'] ?? '').toString().isNotEmpty) {
-      final sec = int.tryParse((data['expires_in_sec'] ?? '180').toString()) ?? 180;
+    if (data['type'] == 'TRIP_OTP' &&
+        (data['otp'] ?? '').toString().isNotEmpty) {
+      final sec =
+          int.tryParse((data['expires_in_sec'] ?? '180').toString()) ?? 180;
       final expiresAt = DateTime.now().toUtc().add(Duration(seconds: sec));
       _otpController.add({
         'found': true,

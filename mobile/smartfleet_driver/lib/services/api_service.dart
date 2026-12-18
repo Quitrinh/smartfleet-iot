@@ -127,14 +127,30 @@ class ApiService {
             .put(uri, headers: _headers(), body: jsonEncode(body ?? {}))
             .timeout(const Duration(seconds: 15));
       }
-      return http.get(uri, headers: _headers()).timeout(const Duration(seconds: 15));
+      if (method == 'DELETE') {
+        return http
+            .delete(uri, headers: _headers())
+            .timeout(const Duration(seconds: 15));
+      }
+      return http
+          .get(uri, headers: _headers())
+          .timeout(const Duration(seconds: 15));
     }
 
     var res = await send();
     if (res.statusCode == 401 && await _tryRefreshToken()) {
       res = await send();
     }
-    final decoded = jsonDecode(res.body);
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(res.body);
+    } catch (_) {
+      return {
+        'status': 'error',
+        'reason': 'BAD_RESPONSE',
+        '_http_status': res.statusCode
+      };
+    }
     if (decoded is Map<String, dynamic>) {
       decoded['_http_status'] = res.statusCode;
       return decoded;
@@ -228,8 +244,40 @@ class ApiService {
   Future<Map<String, dynamic>> completeTrip(int tripId) =>
       _authedRequest('POST', '/api/me/trips/$tripId/complete');
 
-  Future<Map<String, dynamic>> getTripRoute(int tripId) =>
-      _authedRequest('GET', '/api/me/route/$tripId');
+  Future<Map<String, dynamic>> getTripRoute(int tripId, {int limit = 800}) =>
+      _authedRequest('GET', '/api/me/route/$tripId?limit=$limit');
+
+  Future<Map<String, dynamic>> getTripLive(int tripId) =>
+      _authedRequest('GET', '/api/me/trips/$tripId/live');
+
+  Future<Map<String, dynamic>> requestPasswordCode() =>
+      _authedRequest('POST', '/api/me/password/request-code');
+
+  Future<Map<String, dynamic>> confirmPasswordChange(
+    String code,
+    String newPassword,
+    String confirmPassword,
+  ) =>
+      _authedRequest('POST', '/api/me/password/confirm', body: {
+        'code': code,
+        'new_password': newPassword,
+        'confirm_password': confirmPassword,
+      });
+
+  Future<Map<String, dynamic>> getDrowsinessEvents() =>
+      _authedRequest('GET', '/api/me/drowsiness-events');
+
+  Future<Map<String, dynamic>> hideDrowsinessEvent(int id) =>
+      _authedRequest('DELETE', '/api/me/drowsiness-events/$id');
+
+  /// Headers for loading protected images with Image.network.
+  Map<String, String> get imageHeaders => {
+        if ((_accessToken ?? '').isNotEmpty)
+          'Authorization': 'Bearer $_accessToken',
+      };
+
+  String absoluteUrl(String path) =>
+      path.startsWith('http') ? path : '$_baseUrl$path';
 
   Future<Map<String, dynamic>> updateStopStatus(int stopId, String status) =>
       _authedRequest('PUT', '/api/me/stops/$stopId', body: {'status': status});

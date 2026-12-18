@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <rect width="1600" height="1000" fill="#e6e9e1"/>
+
+  <!-- parks and water -->
+  <path d="M-20 700 C220 640 380 760 620 720 C860 680 960 560 1220 600 C1400 628 1520 700 1640 680 L1640 780 C1500 800 1380 740 1220 710 C980 672 880 800 620 830 C380 858 220 760 -20 810 Z" fill="#c8d8e2"/>
+  <rect x="140" y="130" width="260" height="190" rx="10" fill="#d1dec5"/>
+  <rect x="1080" y="90" width="330" height="170" rx="10" fill="#d1dec5"/>
+  <rect x="640" y="860" width="220" height="110" rx="10" fill="#d1dec5"/>
+
+  <!-- building blocks -->
+  <g fill="#dcdfd5">
+    <rect x="450" y="120" width="150" height="90"/>
+    <rect x="450" y="240" width="150" height="110"/>
+    <rect x="640" y="120" width="170" height="90"/>
+    <rect x="640" y="240" width="170" height="110"/>
+    <rect x="860" y="120" width="170" height="90"/>
+    <rect x="860" y="240" width="170" height="110"/>
+    <rect x="140" y="380" width="230" height="110"/>
+    <rect x="450" y="400" width="150" height="120"/>
+    <rect x="640" y="400" width="170" height="120"/>
+    <rect x="860" y="400" width="170" height="120"/>
+    <rect x="1080" y="300" width="150" height="220"/>
+    <rect x="1270" y="300" width="250" height="220"/>
+    <rect x="1080" y="850" width="200" height="110"/>
+    <rect x="1320" y="860" width="210" height="100"/>
+    <rect x="140" y="850" width="250" height="110"/>
+  </g>
+
+  <!-- minor roads -->
+  <g stroke="#f4f5f0" stroke-width="8" fill="none" stroke-linecap="round">
+    <path d="M0 220 H1600"/>
+    <path d="M0 370 H1600"/>
+    <path d="M0 540 H1600"/>
+    <path d="M420 0 V560"/>
+    <path d="M620 0 V560"/>
+    <path d="M830 0 V560"/>
+    <path d="M1050 0 V560"/>
+    <path d="M1240 0 V560"/>
+    <path d="M400 830 V1000"/>
+    <path d="M1060 830 V1000"/>
+  </g>
+
+  <!-- main roads -->
+  <g stroke="#ffffff" stroke-width="18" fill="none" stroke-linecap="round">
+    <path d="M0 450 C300 430 520 470 760 450 S1220 400 1600 430"/>
+    <path d="M250 0 C270 200 220 420 300 620 S350 900 330 1000"/>
+    <path d="M1180 0 C1160 220 1210 360 1140 560 S1180 850 1210 1000"/>
+  </g>
+  <g stroke="#d2d5c9" stroke-width="2" fill="none">
+    <path d="M0 450 C300 430 520 470 760 450 S1220 400 1600 430" stroke-dasharray="14 12" transform="translate(0 0)"/>
+  </g>
+
+  <!-- planned route -->
+  <path d="M160 905 C260 840 300 700 296 610 C292 520 420 460 620 458 C820 456 900 420 1140 446 C1280 460 1330 400 1390 330"
+        fill="none" stroke="#b45309" stroke-width="7" stroke-linecap="round" stroke-dasharray="1 14"/>
+  <path d="M160 905 C260 840 300 700 296 610 C292 520 420 460 620 458 C820 456 900 420 1140 446 C1280 460 1330 400 1390 330"
+        fill="none" stroke="#d97706" stroke-width="5" stroke-linecap="round" stroke-dasharray="26 12" opacity="0.85"/>
+
+  <!-- stops -->
+  <g>
+    <circle cx="160" cy="905" r="15" fill="#15803d" stroke="#fff" stroke-width="5"/>
+    <circle cx="620" cy="458" r="11" fill="#1d4ed8" stroke="#fff" stroke-width="4"/>
+    <circle cx="1140" cy="446" r="11" fill="#1d4ed8" stroke="#fff" stroke-width="4"/>
+    <circle cx="1390" cy="330" r="15" fill="#b91c1c" stroke="#fff" stroke-width="5"/>
+  </g>
+
+  <!-- vehicle marker -->
+  <g transform="translate(296 610)">
+    <circle r="24" fill="#0f172a" stroke="#fff" stroke-width="5"/>
+    <path d="M-10 6 V-6 H2 L9 1 V6 Z M-6 8 a2.5 2.5 0 1 0 0.1 0 M6 8 a2.5 2.5 0 1 0 0.1 0" fill="#fff"/>
+  </g>
+</svg>

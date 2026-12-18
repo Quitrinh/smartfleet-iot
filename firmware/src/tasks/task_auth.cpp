@@ -54,6 +54,9 @@ void taskAuth(void *pv)
     uint32_t lockoutEndMs = 0;
     bool confirmLocalLogout = false;
     uint32_t confirmLogoutDeadlineMs = 0;
+    uint16_t authSeq = 0;
+    bool readerOk = true;
+    uint32_t lastReaderCheckMs = 0;
 
     updateCabinAuthState(CABIN_WAIT_RFID, "Scan RFID", "Waiting...");
 
@@ -116,6 +119,33 @@ void taskAuth(void *pv)
                 // Xả sạch phím cũ
                 (void)readKeypad();
 
+                // Kiểm tra định kỳ đầu đọc RC522; mất kết nối thì thử khôi phục
+                if ((uint32_t)(now - lastReaderCheckMs) >= AUTH_RFID_RECOVERY_INTERVAL_MS)
+                {
+                    lastReaderCheckMs = now;
+                    const bool wasOk = readerOk;
+                    readerOk = rfidReaderOK() || recoverRFID();
+                    if (!readerOk)
+                    {
+                        if (wasOk)
+                        {
+                            Serial.println("[RFID] Reader lost -> retrying every 5s");
+                            outputError();
+                        }
+                        updateCabinAuthState(CABIN_WAIT_RFID, "RFID Reader Err", "Retrying...");
+                    }
+                    else if (!wasOk)
+                    {
+                        Serial.println("[RFID] Reader recovered");
+                        buzzerRFID();
+                        updateCabinAuthState(CABIN_WAIT_RFID, "Scan RFID", "Waiting...");
+                    }
+                }
+                if (!readerOk)
+                {
+                    break;
+                }
+
                 String uid = "";
                 if (readRFID(uid) && uid.length() > 0)
                 {
@@ -137,6 +167,7 @@ void taskAuth(void *pv)
 #if AUTH_USE_DYNAMIC_OTP
                     AuthRequestMsg preReq = {};
                     preReq.isCardPrecheck = true;
+                    preReq.seq = ++authSeq;
                     strncpy(preReq.rfidUid, currentRfid.c_str(), sizeof(preReq.rfidUid) - 1);
                     if (xQueueSend(authRequestQueue, &preReq, pdMS_TO_TICKS(100)) == pdTRUE)
                     {
@@ -220,9 +251,18 @@ void taskAuth(void *pv)
                     {
                         break;
                     }
+#if AUTH_USE_DYNAMIC_OTP
+                    if (currentPin.length() != AUTH_OTP_LENGTH)
+                    {
+                        buzzerError();
+                        setCabinDisplayOverride("OTP needs", "6 digits", 1200);
+                        break;
+                    }
+#endif
 
                     AuthRequestMsg req = {};
                     req.isCardPrecheck = false;
+                    req.seq = ++authSeq;
                     strncpy(req.rfidUid, currentRfid.c_str(), sizeof(req.rfidUid) - 1);
                     strncpy(req.pin, currentPin.c_str(), sizeof(req.pin) - 1);
 
@@ -257,7 +297,7 @@ void taskAuth(void *pv)
 
                 if (key >= '0' && key <= '9')
                 {
-                    if (currentPin.length() < AUTH_PIN_MAX_LEN)
+                    if (currentPin.length() < (AUTH_USE_DYNAMIC_OTP ? AUTH_OTP_LENGTH : AUTH_PIN_MAX_LEN))
                     {
                         currentPin += key;
                         char masked[16];
@@ -274,7 +314,21 @@ void taskAuth(void *pv)
             case CABIN_CHECKING_CLOUD:
             {
                 AuthResponseMsg resp = {};
+                bool gotResp = false;
                 if (xQueueReceive(authResponseQueue, &resp, 0) == pdTRUE)
+                {
+                    if (resp.seq == authSeq)
+                    {
+                        gotResp = true;
+                    }
+                    else
+                    {
+                        // Phản hồi muộn của lượt quẹt/yêu cầu trước -> bỏ qua
+                        Serial.printf("[AUTH] Dropped stale response (seq %u != %u)\n", resp.seq, authSeq);
+                        break;
+                    }
+                }
+                if (gotResp)
                 {
                     if (resp.isCardPrecheck)
                     {

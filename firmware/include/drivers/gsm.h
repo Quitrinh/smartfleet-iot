@@ -334,4 +334,54 @@ bool sendGPSSMS(
 // LEGACY GPS SMS
 // ============================================================
 
-bool send
+bool sendGPSToAllPhones();
+
+
+
+// ============================================================
+// CAMERA UPLOAD RESULT
+// ============================================================
+//
+// Planned backend:
+// POST /api/camera/upload?device_id=...&trip_id=...
+//
+// Body:
+// raw JPEG bytes
+//
+// Content-Type:
+// image/jpeg
+//
+// ============================================================
+
+struct CameraUploadResult
+{
+    bool requestOK;
+    bool uploaded;
+    int httpStatus;
+    String reason;
+};
+
+
+// ============================================================
+// CAMERA JPEG UPLOAD
+// ============================================================
+
+CameraUploadResult postCameraImage(
+    const String &deviceId,
+    long tripId,
+    const uint8_t *jpegData,
+    size_t jpegLength,
+    bool isDrowsyAlert = false,
+    bool faceDetected = false,
+    float perclosPct = 0.0f,
+    uint32_t eyeClosedMs = 0,
+    bool isAdminManual = false
+);
+
+// Kiểm tra nhẹ xem Admin trên Web có đang yêu cầu chụp ảnh tức thời không
+bool checkCameraCaptureCommand(
+    const String &deviceId
+);
+
+
+#endif // GSM_H

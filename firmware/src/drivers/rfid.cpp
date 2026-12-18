@@ -103,6 +103,24 @@ bool initRFID()
 
 
 // ============================================================
+// READER HEALTH / RECOVERY
+// ============================================================
+
+bool rfidReaderOK()
+{
+    byte version = rfid.PCD_ReadRegister(MFRC522::VersionReg);
+    return version != 0x00 && version != 0xFF;
+}
+
+bool recoverRFID()
+{
+    rfid.PCD_Init();
+    delay(20);
+    return rfidReaderOK();
+}
+
+
+// ============================================================
 // READ RFID
 // ============================================================
 

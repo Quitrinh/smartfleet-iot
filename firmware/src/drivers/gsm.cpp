@@ -380,6 +380,40 @@ bool connect4G()
     }
 
     // --------------------------------------------------------
+    // CHỜ ĐĂNG KÝ MẠNG (modem vừa cấp nguồn/reset cần 10-60 giây)
+    // --------------------------------------------------------
+
+    {
+        bool registered = false;
+        const uint32_t regStart = millis();
+        int tries = 0;
+
+        while (millis() - regStart < 60000)
+        {
+            // 1 = đăng ký mạng nhà, 5 = roaming
+            if (sendATCommandQuiet("AT+CEREG?", "+CEREG: 0,1", 1000) ||
+                sendATCommandQuiet("AT+CEREG?", "+CEREG: 0,5", 1000))
+            {
+                registered = true;
+                break;
+            }
+
+            if (++tries % 5 == 0)
+            {
+                Serial.println("[4G] Waiting for network registration...");
+            }
+
+            delay(1000);
+        }
+
+        if (!registered)
+        {
+            // Không chặn hẳn: định dạng CEREG có thể khác (AT+CEREG=2). Vẫn thử CGATT.
+            Serial.println("[4G WARN] No CEREG registration seen, trying CGATT anyway");
+        }
+    }
+
+    // --------------------------------------------------------
     // PACKET ATTACH
     // --------------------------------------------------------
 
@@ -387,7 +421,7 @@ bool connect4G()
         !sendATCommand(
             "AT+CGATT=1",
             "OK",
-            10000))
+            30000))
     {
         Serial.println("[4G ERROR] CGATT FAILED");
         return false;
@@ -486,6 +520,60 @@ static void closeCameraHttpSession()
     cameraHttpSessionReady = false;
 }
 
+// Reset mềm modem A7680C (AT+CRESET), chờ sẵn sàng rồi mở lại 4G.
+static bool recoverModem()
+{
+    Serial.println();
+    Serial.println("[GSM] HTTP stack stuck -> soft reset modem (AT+CRESET)");
+
+    cameraHttpSessionReady = false;
+    tlsContextConfigured = false;
+
+    clearGSMBuffer();
+    gsmSerial.println("AT+CRESET");
+
+    String urc;
+    const uint32_t start = millis();
+    while (millis() - start < 15000)
+    {
+        while (gsmSerial.available() > 0)
+        {
+            urc += (char)gsmSerial.read();
+        }
+
+        if (urc.indexOf("*ATREADY") >= 0 || urc.indexOf("PB DONE") >= 0)
+        {
+            break;
+        }
+
+        delay(20);
+    }
+
+    delay(1500);
+
+    bool alive = false;
+    for (int i = 1; i <= 8 && !alive; i++)
+    {
+        alive = sendATCommandQuiet("AT", "OK", 1500);
+        if (!alive)
+        {
+            delay(500);
+        }
+    }
+
+    if (!alive)
+    {
+        Serial.println("[GSM] Modem did not come back after CRESET");
+        return false;
+    }
+
+    sendATCommandQuiet("ATE0", "OK", 1500);
+    sendATCommandQuiet("AT+CMGF=1", "OK", 1500);
+    sendATCommandQuiet("AT+CSCS=\"GSM\"", "OK", 1500);
+
+    return connect4G();
+}
+
 static bool prepareHTTPSession()
 {
     cameraHttpSessionReady = false;
@@ -504,23 +592,34 @@ static bool prepareHTTPSession()
 
     delay(80);
 
-    for (int attempt = 1; attempt <= 3; attempt++)
+    // Pass 0: thử bình thường. Pass 1: sau khi reset mềm modem.
+    for (int pass = 0; pass < 2; pass++)
     {
-        if (
-            sendATCommand(
-                "AT+HTTPINIT",
-                "OK",
-                3500))
+        for (int attempt = 1; attempt <= 3; attempt++)
         {
-            return true;
+            if (
+                sendATCommand(
+                    "AT+HTTPINIT",
+                    "OK",
+                    3500))
+            {
+                return true;
+            }
+
+            sendATCommand(
+                "AT+HTTPTERM",
+                "",
+                1200);
+
+            delay(200);
         }
 
-        sendATCommand(
-            "AT+HTTPTERM",
-            "",
-            1200);
-
-        delay(200);
+        // HTTP stack của modem bị kẹt (vd. ESP32 reset giữa lúc HTTPACTION
+        // đang chạy, hoặc modem trả lỗi 7xx). Chỉ reset modem mới gỡ được.
+        if (pass == 0 && !recoverModem())
+        {
+            break;
+        }
     }
 
     Serial.println("[HTTP ERROR] HTTPINIT FAILED");
@@ -825,7 +924,7 @@ static String readHTTPBody(
 // HTTP POST JSON (REUSES SHARED HTTPS KEEP-ALIVE SESSION)
 // ============================================================
 
-static HTTPResult httpPostJSON(
+static HTTPResult httpPostJSONOnce(
     const String &url,
     const String &json)
 {
@@ -969,6 +1068,30 @@ data_sent:
     if (result.status < 200 || result.status >= 300)
     {
         closeCameraHttpSession();
+    }
+
+    return result;
+}
+
+// Keep-alive TLS sessions are dropped by the server/NAT while idle (e.g. during
+// the SMS send between the card request and the OTP verify). The modem then
+// reports a 7xx socket error with no data. If the session was reused, the
+// failed attempt already closed it, so retry once on a fresh connection.
+static HTTPResult httpPostJSON(
+    const String &url,
+    const String &json)
+{
+    const bool sessionWasReused = cameraHttpSessionReady;
+
+    HTTPResult result = httpPostJSONOnce(url, json);
+
+    if (sessionWasReused &&
+        result.actionReceived &&
+        result.status >= 700 && result.status <= 799)
+    {
+        Serial.println("[HTTP] Stale keep-alive session, retrying on a fresh connection");
+        delay(300);
+        result = httpPostJSONOnce(url, json);
     }
 
     return result;
@@ -2381,4 +2504,221 @@ CameraUploadResult postCameraImage(
             }
 
             if (response.indexOf("ERROR") >= 0)
-                bre
+                break;
+
+            if (response.length() > 192)
+                response.remove(0, 96);
+        }
+
+        if (dataOK || response.indexOf("ERROR") >= 0)
+            break;
+
+        delay(1);
+    }
+
+    if (!dataOK)
+    {
+        result.reason = "CAMERA_DATA_SEND_FAILED";
+        closeCameraHttpSession();
+        return result;
+    }
+
+    clearGSMBuffer();
+    gsmSerial.println("AT+HTTPACTION=1");
+
+    // Chờ kết quả HTTPACTION nhanh gọn, không nhại ra Serial để tiết kiệm thời gian
+    HTTPResult http;
+    http.actionReceived = false;
+    http.status = 0;
+    http.dataLength = 0;
+
+    String actResp;
+    actResp.reserve(96);
+    uint32_t actStart = millis();
+
+    while (millis() - actStart < 20000)
+    {
+        while (gsmSerial.available() > 0)
+        {
+            char c = gsmSerial.read();
+            actResp += c;
+
+            if (actResp.indexOf("*ATREADY") >= 0)
+            {
+                http.error = "MODEM_RESTART";
+                goto action_done;
+            }
+
+            if (actResp.indexOf("+HTTPACTION:") >= 0)
+            {
+                delay(15);
+                while (gsmSerial.available() > 0)
+                {
+                    actResp += (char)gsmSerial.read();
+                }
+
+                int st = 0;
+                int len = 0;
+                if (parseHTTPAction(actResp, st, len))
+                {
+                    http.actionReceived = true;
+                    http.status = st;
+                    http.dataLength = len;
+                    goto action_done;
+                }
+            }
+
+            if (actResp.indexOf("ERROR") >= 0)
+            {
+                http.error = "HTTPACTION_ERROR";
+                goto action_done;
+            }
+        }
+        delay(1);
+    }
+    http.error = "HTTPACTION_TIMEOUT";
+
+action_done:
+    result.httpStatus = http.status;
+
+    if (!http.actionReceived)
+    {
+        result.reason =
+            http.error.length() > 0 ? http.error : "HTTP_REQUEST_FAILED";
+        closeCameraHttpSession();
+        return result;
+    }
+
+    if (http.status >= 700 && http.status <= 799)
+    {
+        result.reason = "MODEM_HTTP_ERROR_" + String(http.status);
+        closeCameraHttpSession();
+        return result;
+    }
+
+    result.requestOK = true;
+
+    if (http.status >= 200 && http.status < 300)
+    {
+        result.uploaded = true;
+        result.reason = "OK";
+    }
+    else
+    {
+        result.uploaded = false;
+        result.reason = "HTTP_" + String(http.status);
+        closeCameraHttpSession();
+    }
+
+    Serial.printf(
+        "[CAM 4G] %uB -> HTTP %d in %lums (%s face=%d P=%.0f%%)\n",
+        (unsigned)jpegLength,
+        result.httpStatus,
+        (unsigned long)(millis() - uploadStartedAt),
+        isDrowsyAlert ? "DROWSY_ALERT" : (isAdminManual ? "ADMIN_REQ" : "SNAP"),
+        faceDetected ? 1 : 0,
+        perclosPct
+    );
+
+    return result;
+}
+
+// ============================================================
+// CHECK ADMIN ON-DEMAND CAPTURE REQUEST (GET /api/camera/command/<id>)
+// ============================================================
+
+bool checkCameraCaptureCommand(
+    const String &deviceId)
+{
+    if (deviceId.length() == 0)
+    {
+        return false;
+    }
+
+    if (!openCameraHttpSession())
+    {
+        return false;
+    }
+
+    String urlCommand =
+        "AT+HTTPPARA=\"URL\",\"" +
+        String(CAMERA_CMD_URL) +
+        deviceId +
+        "\"";
+
+    if (!sendATCommandQuiet(urlCommand.c_str(), "OK", 2000))
+    {
+        closeCameraHttpSession();
+        if (
+            !openCameraHttpSession() ||
+            !sendATCommandQuiet(urlCommand.c_str(), "OK", 2500))
+        {
+            closeCameraHttpSession();
+            return false;
+        }
+    }
+
+    clearGSMBuffer();
+    gsmSerial.println("AT+HTTPACTION=0"); // HTTP GET siêu nhẹ
+
+    HTTPResult http;
+    http.actionReceived = false;
+    http.status = 0;
+    http.dataLength = 0;
+
+    String actResp;
+    actResp.reserve(96);
+    uint32_t actStart = millis();
+
+    while (millis() - actStart < 12000)
+    {
+        while (gsmSerial.available() > 0)
+        {
+            actResp += (char)gsmSerial.read();
+
+            if (actResp.indexOf("+HTTPACTION:") >= 0)
+            {
+                delay(15);
+                while (gsmSerial.available() > 0)
+                {
+                    actResp += (char)gsmSerial.read();
+                }
+
+                int st = 0;
+                int len = 0;
+                if (parseHTTPAction(actResp, st, len))
+                {
+                    http.actionReceived = true;
+                    http.status = st;
+                    http.dataLength = len;
+                    goto cmd_done;
+                }
+            }
+
+            if (actResp.indexOf("ERROR") >= 0)
+            {
+                goto cmd_done;
+            }
+        }
+        delay(2);
+    }
+
+cmd_done:
+    if (!http.actionReceived || http.status < 200 || http.status >= 300)
+    {
+        if (!http.actionReceived || http.status >= 700)
+        {
+            closeCameraHttpSession();
+        }
+        return false;
+    }
+
+    if (http.dataLength <= 0)
+    {
+        return false;
+    }
+
+    String body = readHTTPBody(http.dataLength);
+    return jsonBool(body, "capture_requested", false);
+}
+

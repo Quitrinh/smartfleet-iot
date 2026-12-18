@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../config/app_config.dart';
 import '../services/api_service.dart';
 import '../services/fcm_service.dart';
+import '../widgets/sf_background.dart';
+import '../config/password_rules.dart';
 import 'home_shell.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -30,7 +32,8 @@ class _LoginScreenState extends State<LoginScreen> {
     final ident = _identifierCtrl.text.trim();
     final pass = _passwordCtrl.text;
     if (ident.isEmpty || pass.isEmpty) {
-      setState(() => _error = 'Vui lòng nhập Email / Mã tài xế (VD: BTN_002) / SĐT và mật khẩu.');
+      setState(() => _error =
+          'Vui lòng nhập Email / Mã tài xế (VD: BTN_002) / SĐT và mật khẩu.');
       return;
     }
 
@@ -49,7 +52,8 @@ class _LoginScreenState extends State<LoginScreen> {
         );
       } else {
         setState(() {
-          _error = (res['message'] ?? res['reason'] ?? 'Đăng nhập thất bại.').toString();
+          _error = (res['message'] ?? res['reason'] ?? 'Đăng nhập thất bại.')
+              .toString();
         });
       }
     } catch (e) {
@@ -63,6 +67,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final identCtrl = TextEditingController(text: _identifierCtrl.text.trim());
     final codeCtrl = TextEditingController();
     final newPassCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
     bool stepReset = false;
     bool busy = false;
     String? msg;
@@ -71,7 +76,8 @@ class _LoginScreenState extends State<LoginScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           title: Text(
             stepReset ? 'Đặt lại mật khẩu mới' : 'Quên mật khẩu tài xế',
             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
@@ -102,8 +108,17 @@ class _LoginScreenState extends State<LoginScreen> {
                     controller: newPassCtrl,
                     obscureText: true,
                     decoration: const InputDecoration(
-                      labelText: 'Mật khẩu mới (tối thiểu 6 ký tự)',
+                      labelText: 'Mật khẩu mới (≥ 8 ký tự, có chữ và số)',
                       prefixIcon: Icon(Icons.lock_reset),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: confirmCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Nhập lại mật khẩu mới',
+                      prefixIcon: Icon(Icons.lock_outline),
                     ),
                   ),
                 ],
@@ -118,7 +133,10 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     child: Text(
                       msg!,
-                      style: const TextStyle(fontSize: 13, color: AppConfig.primaryDark, fontWeight: FontWeight.w600),
+                      style: const TextStyle(
+                          fontSize: 13,
+                          color: AppConfig.primaryDark,
+                          fontWeight: FontWeight.w600),
                     ),
                   ),
                 ],
@@ -140,16 +158,26 @@ class _LoginScreenState extends State<LoginScreen> {
                       });
                       try {
                         if (!stepReset) {
-                          final r = await ApiService.instance.forgotPassword(identCtrl.text.trim());
+                          final r = await ApiService.instance
+                              .forgotPassword(identCtrl.text.trim());
                           setModalState(() {
                             if (r['status'] == 'ok') {
                               stepReset = true;
-                              msg = (r['message'] ?? 'Đã gửi mã xác nhận.').toString();
+                              msg = (r['message'] ?? 'Đã gửi mã xác nhận.')
+                                  .toString();
                             } else {
-                              msg = (r['message'] ?? r['reason'] ?? 'Lỗi gửi mã.').toString();
+                              msg =
+                                  (r['message'] ?? r['reason'] ?? 'Lỗi gửi mã.')
+                                      .toString();
                             }
                           });
                         } else {
+                          final pwError = validateNewPassword(
+                              newPassCtrl.text, confirmCtrl.text);
+                          if (pwError != null) {
+                            setModalState(() => msg = pwError);
+                            return;
+                          }
                           final r = await ApiService.instance.resetPassword(
                             identCtrl.text.trim(),
                             codeCtrl.text.trim(),
@@ -160,18 +188,23 @@ class _LoginScreenState extends State<LoginScreen> {
                             Navigator.of(ctx).pop();
                             if (!mounted) return;
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Đổi mật khẩu thành công, hãy đăng nhập lại.')),
+                              const SnackBar(
+                                  content: Text(
+                                      'Đổi mật khẩu thành công, hãy đăng nhập lại.')),
                             );
                           } else {
                             setModalState(() {
-                              msg = (r['message'] ?? r['reason'] ?? 'Mã không hợp lệ.').toString();
+                              msg = (r['message'] ??
+                                      r['reason'] ??
+                                      'Mã không hợp lệ.')
+                                  .toString();
                             });
                           }
                         }
                       } catch (e) {
                         setModalState(() => msg = 'Lỗi kết nối: $e');
                       } finally {
-                        setModalState(() => busy = false);
+                        if (ctx.mounted) setModalState(() => busy = false);
                       }
                     },
               child: Text(stepReset ? 'Xác nhận đổi' : 'Gửi mã'),
@@ -186,151 +219,179 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppConfig.surfaceColor,
-      body: SingleChildScrollView(
-        child: Column(
-          children: [
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(24, 64, 24, 54),
-              decoration: const BoxDecoration(
-                gradient: AppConfig.heroGradient,
-                borderRadius: BorderRadius.vertical(bottom: Radius.circular(32)),
+      body: SfMapBackground(
+        child: SingleChildScrollView(
+          child: Column(
+            children: [
+              SfMapBackground(
+                dark: true,
+                expand: false,
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(24, 64, 24, 54),
+                  decoration: const BoxDecoration(
+                    border: Border(
+                        bottom:
+                            BorderSide(color: AppConfig.accentAmber, width: 4)),
+                  ),
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 68,
+                        height: 68,
+                        decoration: BoxDecoration(
+                          color: AppConfig.accentAmber,
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: const Icon(Icons.local_shipping_rounded,
+                            color: AppConfig.navyDark, size: 36),
+                      ),
+                      const SizedBox(height: 14),
+                      const Text(
+                        'SmartFleet Driver',
+                        style: TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.w900,
+                            color: Colors.white),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Nhận OTP 2FA · Nhận chuyến & Điều hướng thông minh',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: 13,
+                            color: Colors.white.withValues(alpha: 0.85)),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-              child: Column(
-                children: [
-                  Container(
-                    width: 68,
-                    height: 68,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
-                    ),
-                    child: const Icon(Icons.local_shipping_rounded, color: Colors.white, size: 36),
-                  ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    'SmartFleet Driver',
-                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: Colors.white),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Nhận OTP 2FA · Nhận chuyến & Điều hướng thông minh',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 13, color: Colors.white.withValues(alpha: 0.85)),
-                  ),
-                ],
-              ),
-            ),
-            Transform.translate(
-              offset: const Offset(0, -28),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 440),
-                  child: Container(
-                    padding: const EdgeInsets.all(22),
-                    decoration: BoxDecoration(
-                      color: AppConfig.cardColor,
-                      borderRadius: BorderRadius.circular(22),
-                      border: Border.all(color: AppConfig.borderColor),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.06),
-                          blurRadius: 24,
-                          offset: const Offset(0, 10),
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Text(
-                          'Đăng nhập tài xế',
-                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppConfig.textColor),
-                        ),
-                        const SizedBox(height: 4),
-                        const Text(
-                          'Sử dụng Mã tài xế, Email hoặc Số điện thoại đã đăng ký',
-                          style: TextStyle(fontSize: 12.5, color: AppConfig.mutedColor),
-                        ),
-                        const SizedBox(height: 20),
-                        TextField(
-                          controller: _identifierCtrl,
-                          textInputAction: TextInputAction.next,
-                          decoration: const InputDecoration(
-                            labelText: 'Email / Mã tài xế / SĐT',
-                            hintText: 'VD: BTN_002 hoặc 0799592117',
-                            prefixIcon: Icon(Icons.person_outline),
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        TextField(
-                          controller: _passwordCtrl,
-                          obscureText: _obscure,
-                          onSubmitted: (_) => _submitLogin(),
-                          decoration: InputDecoration(
-                            labelText: 'Mật khẩu',
-                            prefixIcon: const Icon(Icons.lock_outline),
-                            suffixIcon: IconButton(
-                              icon: Icon(_obscure ? Icons.visibility_off : Icons.visibility),
-                              onPressed: () => setState(() => _obscure = !_obscure),
-                            ),
-                          ),
-                        ),
-                        if (_error != null) ...[
-                          const SizedBox(height: 14),
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: AppConfig.dangerColor.withValues(alpha: 0.08),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: AppConfig.dangerColor.withValues(alpha: 0.25)),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.error_outline, color: AppConfig.dangerColor, size: 18),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    _error!,
-                                    style: const TextStyle(
-                                      color: AppConfig.dangerColor,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
+              Transform.translate(
+                offset: const Offset(0, -28),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 440),
+                    child: Container(
+                      padding: const EdgeInsets.all(22),
+                      decoration: BoxDecoration(
+                        color: AppConfig.cardColor,
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(color: AppConfig.borderColor),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.06),
+                            blurRadius: 24,
+                            offset: const Offset(0, 10),
                           ),
                         ],
-                        const SizedBox(height: 20),
-                        SizedBox(
-                          height: 50,
-                          child: FilledButton(
-                            onPressed: _loading ? null : _submitLogin,
-                            child: _loading
-                                ? const SizedBox(
-                                    width: 22,
-                                    height: 22,
-                                    child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
-                                  )
-                                : const Text('Đăng nhập ngay', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Text(
+                            'Đăng nhập tài xế',
+                            style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: AppConfig.textColor),
                           ),
-                        ),
-                        const SizedBox(height: 8),
-                        TextButton(
-                          onPressed: _loading ? null : _openForgotDialog,
-                          child: const Text('Quên mật khẩu?'),
-                        ),
-                      ],
+                          const SizedBox(height: 4),
+                          const Text(
+                            'Sử dụng Mã tài xế, Email hoặc Số điện thoại đã đăng ký',
+                            style: TextStyle(
+                                fontSize: 12.5, color: AppConfig.mutedColor),
+                          ),
+                          const SizedBox(height: 20),
+                          TextField(
+                            controller: _identifierCtrl,
+                            textInputAction: TextInputAction.next,
+                            decoration: const InputDecoration(
+                              labelText: 'Email / Mã tài xế / SĐT',
+                              hintText: 'VD: BTN_002 hoặc 0799592117',
+                              prefixIcon: Icon(Icons.person_outline),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          TextField(
+                            controller: _passwordCtrl,
+                            obscureText: _obscure,
+                            onSubmitted: (_) => _submitLogin(),
+                            decoration: InputDecoration(
+                              labelText: 'Mật khẩu',
+                              prefixIcon: const Icon(Icons.lock_outline),
+                              suffixIcon: IconButton(
+                                icon: Icon(_obscure
+                                    ? Icons.visibility_off
+                                    : Icons.visibility),
+                                onPressed: () =>
+                                    setState(() => _obscure = !_obscure),
+                              ),
+                            ),
+                          ),
+                          if (_error != null) ...[
+                            const SizedBox(height: 14),
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: AppConfig.dangerColor
+                                    .withValues(alpha: 0.08),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                    color: AppConfig.dangerColor
+                                        .withValues(alpha: 0.25)),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.error_outline,
+                                      color: AppConfig.dangerColor, size: 18),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      _error!,
+                                      style: const TextStyle(
+                                        color: AppConfig.dangerColor,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 20),
+                          SizedBox(
+                            height: 50,
+                            child: FilledButton(
+                              onPressed: _loading ? null : _submitLogin,
+                              child: _loading
+                                  ? const SizedBox(
+                                      width: 22,
+                                      height: 22,
+                                      child: CircularProgressIndicator(
+                                          strokeWidth: 2.2,
+                                          color: Colors.white),
+                                    )
+                                  : const Text('Đăng nhập ngay',
+                                      style: TextStyle(
+                                          fontSize: 15.5,
+                                          fontWeight: FontWeight.w800)),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextButton(
+                            onPressed: _loading ? null : _openForgotDialog,
+                            child: const Text('Quên mật khẩu?'),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

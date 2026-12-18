@@ -3,9 +3,11 @@ import 'package:flutter/material.dart';
 import '../config/app_config.dart';
 import '../services/api_service.dart';
 import '../services/fcm_service.dart';
-import 'history_profile_screen.dart';
+import '../widgets/sf_background.dart';
+import 'journey_screen.dart';
 import 'otp_screen.dart';
 import 'route_map_screen.dart';
+import 'settings_screen.dart';
 import 'trips_screen.dart';
 
 class HomeShell extends StatefulWidget {
@@ -22,8 +24,9 @@ class _HomeShellState extends State<HomeShell> {
   static const _titles = [
     'Mã OTP mở khóa xe',
     'Chuyến đi hôm nay',
-    'Bản đồ lộ trình',
-    'Hồ sơ & Lịch sử',
+    'Bản đồ trực tiếp',
+    'Hành trình & cảnh báo',
+    'Cài đặt',
   ];
 
   void _openTripOnMap(int tripId) {
@@ -43,8 +46,9 @@ class _HomeShellState extends State<HomeShell> {
     final pages = [
       const OtpScreen(),
       TripsScreen(onOpenMap: _openTripOnMap),
-      RouteMapScreen(initialTripId: _mapTripId),
-      const HistoryProfileScreen(),
+      RouteMapScreen(initialTripId: _mapTripId, active: _tabIndex == 2),
+      const JourneyScreen(),
+      const SettingsScreen(),
     ];
 
     return Scaffold(
@@ -53,8 +57,9 @@ class _HomeShellState extends State<HomeShell> {
         children: [
           Container(
             decoration: const BoxDecoration(
-              gradient: AppConfig.heroGradient,
-              borderRadius: BorderRadius.vertical(bottom: Radius.circular(22)),
+              color: AppConfig.navyDark,
+              border: Border(
+                  bottom: BorderSide(color: AppConfig.accentAmber, width: 3)),
             ),
             child: SafeArea(
               bottom: false,
@@ -66,10 +71,11 @@ class _HomeShellState extends State<HomeShell> {
                       width: 42,
                       height: 42,
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.16),
+                        color: AppConfig.accentAmber,
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: const Icon(Icons.local_shipping_rounded, color: Colors.white, size: 22),
+                      child: const Icon(Icons.local_shipping_rounded,
+                          color: AppConfig.navyDark, size: 22),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -86,7 +92,9 @@ class _HomeShellState extends State<HomeShell> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            driverCode.isNotEmpty ? '$driverName · $driverCode' : 'SmartFleet Driver',
+                            driverCode.isNotEmpty
+                                ? '$driverName · $driverCode'
+                                : 'SmartFleet Driver',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -99,7 +107,8 @@ class _HomeShellState extends State<HomeShell> {
                       ),
                     ),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
                         color: Colors.white.withValues(alpha: 0.16),
                         borderRadius: BorderRadius.circular(999),
@@ -111,7 +120,9 @@ class _HomeShellState extends State<HomeShell> {
                             width: 7,
                             height: 7,
                             decoration: BoxDecoration(
-                              color: fcmReady ? const Color(0xFF4ADE80) : const Color(0xFFFBBF24),
+                              color: fcmReady
+                                  ? const Color(0xFF4ADE80)
+                                  : const Color(0xFFFBBF24),
                               shape: BoxShape.circle,
                             ),
                           ),
@@ -133,36 +144,43 @@ class _HomeShellState extends State<HomeShell> {
             ),
           ),
           Expanded(
-            child: IndexedStack(index: _tabIndex, children: pages),
+            child: SfMapBackground(
+              child: IndexedStack(index: _tabIndex, children: pages),
+            ),
           ),
         ],
       ),
       bottomNavigationBar: NavigationBar(
         backgroundColor: AppConfig.cardColor,
         elevation: 8,
-        indicatorColor: AppConfig.primaryColor.withValues(alpha: 0.14),
+        indicatorColor: AppConfig.accentAmber.withValues(alpha: 0.35),
         selectedIndex: _tabIndex,
         onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.password_outlined),
-            selectedIcon: Icon(Icons.password, color: AppConfig.primaryColor),
+            selectedIcon: Icon(Icons.password, color: AppConfig.navyDark),
             label: 'OTP',
           ),
           NavigationDestination(
             icon: Icon(Icons.local_shipping_outlined),
-            selectedIcon: Icon(Icons.local_shipping, color: AppConfig.primaryColor),
+            selectedIcon: Icon(Icons.local_shipping, color: AppConfig.navyDark),
             label: 'Chuyến đi',
           ),
           NavigationDestination(
             icon: Icon(Icons.map_outlined),
-            selectedIcon: Icon(Icons.map, color: AppConfig.primaryColor),
+            selectedIcon: Icon(Icons.map, color: AppConfig.navyDark),
             label: 'Bản đồ',
           ),
           NavigationDestination(
-            icon: Icon(Icons.person_outline),
-            selectedIcon: Icon(Icons.person, color: AppConfig.primaryColor),
-            label: 'Tài khoản',
+            icon: Icon(Icons.timeline_outlined),
+            selectedIcon: Icon(Icons.timeline, color: AppConfig.navyDark),
+            label: 'Hành trình',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings, color: AppConfig.navyDark),
+            label: 'Cài đặt',
           ),
         ],
       ),
