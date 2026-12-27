@@ -70,6 +70,7 @@ void taskAuth(void *pv)
         // Đồng bộ nếu chuyến đi vừa bị kết thúc từ phía Server (qua taskGSM)
         if (!snap.tripActive && snap.cabinState == CABIN_TRIP_ACTIVE)
         {
+            relayOff();
             updateCabinAuthState(CABIN_WAIT_RFID, "Scan RFID", "Waiting...");
             snap = getAppStateSnapshot();
         }
@@ -419,6 +420,7 @@ void taskAuth(void *pv)
                     {
                         Serial.print("[TRIP] Auth OK but trip not active: ");
                         Serial.println(resp.reason);
+                        relayOff();
                         setCabinDisplayOverride("Auth Granted", resp.reason, 2200);
                         resetSharedTrip();
                         break;
@@ -442,6 +444,7 @@ void taskAuth(void *pv)
                         resp.tripStatus,
                         resp.destination
                     );
+                    relayOn();
                     confirmLocalLogout = false;
                 }
                 else if ((uint32_t)(now - stateEnteredMs) > CLOUD_AUTH_TIMEOUT_MS)
@@ -509,6 +512,7 @@ void taskAuth(void *pv)
                         confirmLocalLogout = false;
                         buzzerCancel();
                         Serial.println("[TRIP] Cabin locked locally by driver while parked.");
+                        relayOff();
                         resetSharedTrip();
                         setCabinDisplayOverride("Cabin Locked", "Scan RFID", 1800);
                     }

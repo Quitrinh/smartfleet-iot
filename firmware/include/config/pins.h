@@ -69,4 +69,12 @@
 
 #define BUZZER_PIN     20
 
+
+// ============================================================
+// RELAY (Khóa/Mở khóa xe)
+// ============================================================
+
+#define RELAY_PIN        19
+#define RELAY_ACTIVE_LOW 0  // Đổi thành 1 nếu module relay kích mức LOW
+
 #endif

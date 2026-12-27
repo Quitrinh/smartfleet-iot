@@ -12,6 +12,16 @@ static Adafruit_NeoPixel rgbLed(
 );
 
 static bool outputReady = false;
+static bool relayState = false;
+
+static inline uint8_t relayLevel(bool on)
+{
+#if RELAY_ACTIVE_LOW
+    return on ? LOW : HIGH;
+#else
+    return on ? HIGH : LOW;
+#endif
+}
 
 static void lockOutput()
 {
@@ -43,6 +53,11 @@ bool initOutput()
     pinMode(BUZZER_PIN, OUTPUT);
     digitalWrite(BUZZER_PIN, LOW);
 
+    digitalWrite(RELAY_PIN, relayLevel(false));
+    pinMode(RELAY_PIN, OUTPUT);
+    digitalWrite(RELAY_PIN, relayLevel(false));
+    relayState = false;
+
     rgbLed.begin();
     rgbLed.clear();
     rgbLed.show();
@@ -56,6 +71,10 @@ bool initOutput()
     Serial.print("[OK] Buzzer GPIO");
     Serial.print(BUZZER_PIN);
     Serial.println(" ready.");
+
+    Serial.print("[OK] Relay GPIO");
+    Serial.print(RELAY_PIN);
+    Serial.println(" ready (LOCKED).");
 
     ledBlue();
     delay(200);
@@ -260,6 +279,49 @@ void buzzerError()
         }
     }
     unlockOutput();
+}
+
+void relayOn()
+{
+    if (!outputReady)
+    {
+        return;
+    }
+
+    lockOutput();
+    digitalWrite(RELAY_PIN, relayLevel(true));
+    relayState = true;
+    unlockOutput();
+
+    Serial.println("[RELAY] ON");
+}
+
+void relayOff()
+{
+    if (!outputReady)
+    {
+        return;
+    }
+
+    lockOutput();
+    digitalWrite(RELAY_PIN, relayLevel(false));
+    relayState = false;
+    unlockOutput();
+
+    Serial.println("[RELAY] OFF");
+}
+
+bool isRelayOn()
+{
+    if (!outputReady)
+    {
+        return false;
+    }
+
+    lockOutput();
+    bool state = relayState;
+    unlockOutput();
+    return state;
 }
 
 void outputSuccess()
